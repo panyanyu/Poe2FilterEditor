@@ -87,7 +87,12 @@ namespace Poe2FilterEditor.Services
                     {
                         foreach (var value in condition.Values)
                         {
-                            if (database.ChineseClassName(value) == value)
+                            if (FilterCatalog.RetiredClasses.TryGetValue(value, out var hint))
+                            {
+                                issues.Add(new ValidationIssue(IssueSeverity.Warning,
+                                    $"类别「{value}」在 1.0 中已废弃：{hint}", rule));
+                            }
+                            else if (database.ChineseClassName(value) == value)
                             {
                                 issues.Add(new ValidationIssue(IssueSeverity.Info,
                                     $"类别「{value}」暂无中文译名。", rule));

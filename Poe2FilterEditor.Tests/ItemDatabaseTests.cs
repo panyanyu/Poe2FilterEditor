@@ -24,7 +24,7 @@ namespace Poe2FilterEditor.Tests
             var divine = database.Lookup("Divine Orb");
             Assert.False(divine.IsUnknown);
             Assert.Equal("神圣石", divine.NameCn);
-            Assert.Equal("通货", divine.ClassCn);
+            Assert.Equal("可堆叠通货", divine.ClassCn);
 
             var byChinese = database.TryLookupChinese("混沌石");
             Assert.NotNull(byChinese);
@@ -32,6 +32,7 @@ namespace Poe2FilterEditor.Tests
 
             Assert.Equal("通货", database.ChineseClassName("Currency"));
             Assert.Equal("Currency", database.EnglishClassName("通货"));
+            Assert.Equal("通货", database.Lookup("Mystery Leaguestone").ClassCn);
         }
 
         [Fact]
@@ -77,8 +78,83 @@ namespace Poe2FilterEditor.Tests
 
             Assert.True(database.ItemCount > 2000, $"物品数偏少：{database.ItemCount}");
             Assert.Contains(database.Classes, c => c.En == "Body Armours" && c.Cn == "护甲");
-            Assert.Contains(database.Classes, c => c.En == "Soul Core" && c.Cn == "灵核");
+            Assert.Contains(database.Classes, c => c.En == "Augment" && c.Cn == "增幅器");
             Assert.Contains(database.Classes, c => c.En == "Tablet" && c.Cn == "石板");
+            Assert.Contains(database.Classes, c => c.En == "Stackable Currency" && c.Cn == "可堆叠通货");
+        }
+
+        [Fact]
+        public void 数据版本与1点0新增内容一致()
+        {
+            var database = CreateDatabase();
+
+            Assert.Equal("1.0", database.Version);
+            Assert.True(database.UniqueCount > 500, $"传奇数量偏少：{database.UniqueCount}");
+
+            var crimsonIron = database.Lookup("Crimson Iron");
+            Assert.Equal("赤红之铁", crimsonIron.NameCn);
+            Assert.Equal("Stackable Currency", crimsonIron.ClassEn);
+            Assert.False(database.Lookup("Sanguar Resin").IsUnknown);
+            Assert.False(database.Lookup("Sanguar Thread").IsUnknown);
+            Assert.False(database.Lookup("Sanguar Oil").IsUnknown);
+
+            Assert.Equal("Tower Shields", database.Lookup("Splintered Tower Shield").ClassEn);
+            Assert.Equal("塔盾", database.ChineseClassName("Tower Shields"));
+            Assert.Equal("Crest Shields", database.Lookup("Blazon Crest Shield").ClassEn);
+            Assert.Equal("纹章盾", database.ChineseClassName("Crest Shields"));
+            Assert.Equal("Targes", database.Lookup("Hardwood Targe").ClassEn);
+            Assert.Equal("圆盾", database.ChineseClassName("Targes"));
+            Assert.Equal("Traps", database.Lookup("Jaw Trap").ClassEn);
+            Assert.Equal("陷阱", database.ChineseClassName("Traps"));
+
+            var coin = database.Lookup("Prospero's Coin");
+            Assert.Equal("普洛斯彼罗的硬币", coin.NameCn);
+            Assert.Equal("硬币", coin.ClassCn);
+
+            Assert.Contains(database.Uniques, u => u.NameEn == "Echo of Kalandra");
+            Assert.DoesNotContain(database.Classes, c => c.En == "Shields");
+            Assert.DoesNotContain(database.Classes, c => c.En == "Rune" || c.En == "Soul Core");
+        }
+
+        [Fact]
+        public void 新版样例过滤器的类别与物品都能在1点0数据中找到()
+        {
+            var database = CreateDatabase();
+            var classNames = database.Classes.Select(c => c.En).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var document = FilterParser.Parse(
+                File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "xx-1.0.filter")), null);
+
+            Assert.True(document.RuleCount > 40, $"规则数偏少：{document.RuleCount}");
+
+            foreach (var rule in document.Rules)
+            {
+                var classes = rule.FindCondition("Class")?.Values.ToList() ?? new System.Collections.Generic.List<string>();
+                Assert.All(classes, c => Assert.Contains(c, classNames));
+
+                var bases = rule.FindCondition("BaseType")?.Values.ToList() ?? new System.Collections.Generic.List<string>();
+                Assert.All(bases, b => Assert.False(database.Lookup(b).IsUnknown, $"未收录：{b}"));
+
+                if (classes.Count > 0)
+                {
+                    foreach (var entry in bases.Select(b => database.Lookup(b)))
+                    {
+                        Assert.Contains(entry.ClassEn, classes);
+                    }
+                }
+            }
+        }
+
+        [Fact]
+        public void 校验服务会提示1点0已拆分的Shields类别()
+        {
+            var database = CreateDatabase();
+            const string text = "Show\n    Class \"Shields\"\n    BaseType \"Splintered Tower Shield\"\n    SetTextColor 1 2 3 4\n";
+            var document = FilterParser.Parse(text, null);
+
+            var issues = ValidationService.Validate(document, database, null);
+
+            Assert.Contains(issues, i => i.Severity == IssueSeverity.Warning
+                && i.Message.Contains("Shields") && i.Message.Contains("Tower Shields"));
         }
 
         [Fact]

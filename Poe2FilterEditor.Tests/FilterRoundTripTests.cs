@@ -22,6 +22,21 @@ namespace Poe2FilterEditor.Tests
         }
 
         [Fact]
+        public void 新版样例过滤器解析后原样写回()
+        {
+            var path = Path.Combine(AppContext.BaseDirectory, "xx-1.0.filter");
+            var original = File.ReadAllText(path);
+            var document = FilterParser.Parse(original, path);
+
+            Assert.True(document.RuleCount > 40, $"规则数偏少：{document.RuleCount}");
+            Assert.Empty(document.Nodes.OfType<RawNode>());
+
+            var written = FilterWriter.Write(document);
+
+            Assert.Equal(original.Replace("\r\n", "\n"), written.Replace("\r\n", "\n"));
+        }
+
+        [Fact]
         public void 解析出全部规则且没有无法识别的顶层行()
         {
             var document = FilterParser.Parse(File.ReadAllText(SamplePath), SamplePath);

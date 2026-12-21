@@ -36,13 +36,14 @@
 
 **校验**
 
-底部问题栏汇总：未知指令、`==` / `>=` 等非标准比较符、颜色与字号越界、图标参数错误、音效文件缺失、类别与物品不匹配、规则重复等，双击可定位到对应规则。
+底部问题栏汇总：未知指令、`==` / `>=` 等非标准比较符、颜色与字号越界、图标参数错误、音效文件缺失、类别与物品不匹配、规则重复、1.0 中已拆分的旧类别（`Shields`）等，双击可定位到对应规则。
 
 **物品映射表**
 
-- 内置 `Resources/items.json`：**2496 条基底 + 436 件传奇 + 43 个类别**，覆盖通货、精髓/精华、符文、灵核、预兆、石板、钥匙、全部装备基底。
-- 中英文名直接取自 **poe2db.cn 与 poe2db.us 的国服数据**（2026-10 逐页抓取），例如 `Heavy Belt → 重革腰带`、`Artificer's Orb → 巧匠石`、`Soul Core of Tacati → 塔卡提的灵核`；英文名保留撇号等原始字符，可直接写进过滤器。
-- 0.4 版本中不存在的条目（`Lesser Orb of Transmutation`、`Jeweller's Orb`、`Precursor Tablet` 等）已从表中移除，避免误导。
+- 内置 `Resources/items.json`：**2553 条基底 + 514 件传奇 + 50 个类别**（1.0 数据），覆盖可堆叠通货、增幅器（符文 / 灵核 / 雕像）、预兆、石板、钥匙、生命 / 魔力药剂与全部装备基底（含塔盾、纹章盾、圆盾、陷阱、连枷、剑类等 1.0 新类别）。
+- 中英文名直接取自 **poe2db.cn 与 poe2db.us 的国服数据**（2026-12 逐页抓取；按类别页过滤锚点，避免把技能链接混进基底表），例如 `Heavy Belt → 重革腰带`、`Crimson Iron → 赤红之铁`、`Splintered Tower Shield → 朽木塔盾`、`Soul Core of Tacati → 塔卡提的灵核`；英文名保留撇号等原始字符，可直接写进过滤器。
+- 按 1.0 官方过滤器信息（Full Release Item Filter Information）与 1.0.0c 补丁更新：盾牌类别拆分为 `Tower Shields → 塔盾`、`Crest Shields → 纹章盾`、`Targes → 圆盾`；`Crimson Copper / Crimson Leather / Crimson Silver` 更名为 `Sanguar Resin / Sanguar Thread / Sanguar Oil`（血兽树脂 / 血兽丝线 / 血兽油脂）；符文、灵核、雕像统一归入 `Augment → 增幅器`，`Divine Orb` 等通货归入 `Stackable Currency → 可堆叠通货`。
+- 官方 1.0 过滤器信息中列为已移除的 91 个基底在 poe2db 1.0 基础数据中仍然存在（其中 3 个仍是传奇基底），映射表保留这些名字用于翻译旧 / 标准过滤器；编写新过滤器时请不要再选用它们。
 - 用户覆盖表 `%APPDATA%\Poe2FilterEditor\items.user.json`：界面里补录、或从设置里导入 JSON，同名条目优先；国服临时改名时无需等待程序更新。
 
 ### 关于传奇过滤
@@ -69,7 +70,7 @@ dotnet build Poe2FilterEditor.sln
 dotnet run --project Poe2FilterEditor
 ```
 
-首次启动会自动载入示例 `xx-0.4.filter`，直接「另存为」即可改成自己的过滤器。
+首次启动会自动载入 1.0 示例 `xx-1.0.filter`（旧的 `xx-0.4.filter` 仍随程序提供，便于对照），直接「另存为」即可改成自己的过滤器。
 
 ## 快捷键
 
@@ -86,11 +87,14 @@ dotnet run --project Poe2FilterEditor
 
 ```json
 {
-  "version": "0.4",
-  "classes": [{ "en": "Currency", "cn": "通货" }],
+  "version": "1.0",
+  "classes": [{ "en": "Stackable Currency", "cn": "可堆叠通货" }],
   "items": [
-    { "en": "Divine Orb", "cn": "神圣石", "class": "Currency" },
-    { "en": "Headhunter", "cn": "猎首", "class": "Belts", "unique": true }
+    { "en": "Divine Orb", "cn": "神圣石", "class": "Stackable Currency" },
+    { "en": "Splintered Tower Shield", "cn": "朽木塔盾", "class": "Tower Shields" }
+  ],
+  "uniques": [
+    { "en": "Headhunter", "cn": "猎首", "base": "Heavy Belt", "baseCn": "重革腰带" }
   ]
 }
 ```
@@ -114,17 +118,17 @@ Poe2FilterEditor.Tests/  xunit 测试（解析往返、物品库、视图模型�
 ## 测试
 
 ```powershell
-dotnet test Poe2FilterEditor.sln                      # 单元测试（43 个）
+dotnet test Poe2FilterEditor.sln                      # 单元测试（48 个）
 .\Poe2FilterEditor\bin\Debug\net8.0-windows\Poe2FilterEditor.exe --ui-smoke   # 无界面 XAML 自检
 ```
 
-覆盖：示例过滤器「解析 → 写回」零丢失往返、多值条件与行尾注释、停用规则、非标准比较符归一化、GBK/UTF-16/UTF-8-BOM 编码往返、保存后重载、映射表双向查询与数据完整性、传奇基底关联、选择器跨筛选勾选、规则标签增删与颜色修改等。
+覆盖：示例过滤器「解析 → 写回」零丢失往返、多值条件与行尾注释、停用规则、非标准比较符归一化、GBK/UTF-16/UTF-8-BOM 编码往返、保存后重载、映射表双向查询与数据完整性、传奇基底关联、选择器跨筛选勾选、规则标签增删与颜色修改，以及 1.0 示例的全量译名 / 类别一致性、已废弃 `Shields` 类别提示等。
 
 推送到 GitHub 后会由 `.github/workflows/build.yml` 自动执行 build + test + UI 冒烟。
 
 ## 维护
 
-- **更新物品译名**：`powershell -ExecutionPolicy Bypass -File tools\refresh-item-names.ps1`，从 poe2db 的 cn/us 页面重新生成 `Resources/items.json`（中英文按 slug 精确配对）。
+- **更新物品译名**：`powershell -ExecutionPolicy Bypass -File tools\refresh-item-names.ps1`，按类别页从 poe2db 的 cn/us 页面重新生成 `Resources/items.json`（中英文按 slug 精确配对，只采信该类别对应的条目）。页面缓存在 `%TEMP%\poe2db-cache-1.0`，加 `-Refresh` 可忽略缓存强制重抓，`-OutputPath` 可输出到别处对比。
 
 ## 说明
 

@@ -31,6 +31,9 @@
     <None Include="..\Poe2FilterEditor\xx-0.4.filter" Link="xx-0.4.filter">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+    <None Include="..\Poe2FilterEditor\xx-1.0.filter" Link="xx-1.0.filter">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
   </ItemGroup>
 
 </Project>

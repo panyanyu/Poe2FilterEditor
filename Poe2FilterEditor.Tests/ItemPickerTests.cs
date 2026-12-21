@@ -56,7 +56,7 @@ namespace Poe2FilterEditor.Tests
 
             // 切到完全不同的筛选，之前的勾选仍然保留
             vm.SearchText = string.Empty;
-            vm.SelectedClassFilter = vm.ClassFilters.First(c => c.En == "Rune");
+            vm.SelectedClassFilter = vm.ClassFilters.First(c => c.En == "Augment");
 
             Assert.Equal(2, vm.SelectedCount);
             var picked = vm.PickedItems;

@@ -302,11 +302,11 @@ namespace Poe2FilterEditor.ViewModels
                 return;
             }
 
-            var sample = Path.Combine(AppContext.BaseDirectory, "xx-0.4.filter");
+            var sample = Path.Combine(AppContext.BaseDirectory, "xx-1.0.filter");
             if (File.Exists(sample))
             {
                 OpenPath(sample, false);
-                StatusMessage = "已载入示例过滤器 xx-0.4.filter，可另存为自己的过滤器。";
+                StatusMessage = "已载入示例过滤器 xx-1.0.filter，可另存为自己的过滤器。";
                 return;
             }
 

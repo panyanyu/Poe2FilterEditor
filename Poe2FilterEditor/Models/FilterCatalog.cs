@@ -69,6 +69,15 @@ namespace Poe2FilterEditor.Models
     {
         public static readonly string[] Rarities = { "Normal", "Magic", "Rare", "Unique" };
 
+        /// <summary>
+        /// 1.0 起已废弃的类别：旧过滤器里的 Class 值需要改写为新类别才能继续命中。
+        /// </summary>
+        public static readonly IReadOnlyDictionary<string, string> RetiredClasses =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Shields"] = "Shields 已拆分为 Tower Shields（塔盾）、Crest Shields（纹章盾）、Targes（圆盾），请改用新类别。"
+            };
+
         public static readonly string[] EffectColors =
         {
             "Red", "Green", "Blue", "Brown", "White", "Yellow", "Cyan", "Grey", "Orange", "Pink", "Purple"

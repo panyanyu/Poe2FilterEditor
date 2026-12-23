@@ -190,6 +190,12 @@ namespace Poe2FilterEditor.ViewModels
 
                 Settings.NormalizeOperatorsOnSave = value;
                 SettingsService.Save(Settings);
+                foreach (var vm in Entries.OfType<RuleViewModel>())
+                {
+                    vm.NormalizeOperators = value;
+                    vm.RefreshText();
+                }
+
                 RaisePropertyChanged(nameof(NormalizeOperators));
                 ScheduleRefresh();
             }
@@ -208,6 +214,11 @@ namespace Poe2FilterEditor.ViewModels
 
                 Settings.SoundRootDirectory = normalized;
                 SettingsService.Save(Settings);
+                foreach (var vm in Entries.OfType<RuleViewModel>())
+                {
+                    vm.SetSoundRoot(normalized);
+                }
+
                 RaisePropertyChanged(nameof(SoundRootDirectory));
                 Validate();
             }
@@ -422,6 +433,7 @@ namespace Poe2FilterEditor.ViewModels
 
                 foreach (var vm in Entries.OfType<RuleViewModel>())
                 {
+                    vm.SetFilePath(path);
                     vm.RefreshText();
                 }
 

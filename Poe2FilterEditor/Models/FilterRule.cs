@@ -30,6 +30,9 @@ namespace Poe2FilterEditor.Models
         /// <summary>原始文本行（含缩进），规则未被修改时原样写回。</summary>
         public List<string> OriginalLines { get; } = new();
 
+        /// <summary>规则头（Show / Hide 行）上的行尾注释，例如 <c>Show    # 说明</c>。</summary>
+        public string? HeaderComment { get; set; }
+
         /// <summary>规则摘要（取自紧邻的注释行）。</summary>
         public string? Title { get; set; }
 

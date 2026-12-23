@@ -51,8 +51,11 @@ namespace Poe2FilterEditor.ViewModels
                         var vm = new RuleViewModel(rule, Database, Settings.ShowChineseNames)
                         {
                             Title = _document.TitleOf(rule) ?? string.Empty,
+                            NormalizeOperators = Settings.NormalizeOperatorsOnSave,
                             BeforeEdit = PushUndo
                         };
+                        vm.SetFilePath(_document.FilePath);
+                        vm.SetSoundRoot(Settings.SoundRootDirectory);
                         vm.Changed += OnRuleChanged;
 
                         if (searching

@@ -14,6 +14,9 @@ namespace Poe2FilterEditor.Services
         private static readonly Regex RuleHeader = new(@"^(Show|Hide)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly string[] Operators = { "==", "!=", ">=", "<=", ">", "<" };
 
+        /// <summary>规则体内只含空白字符的行用该前缀标记，写回时原样还原为空白行。</summary>
+        public const string BlankBodyLinePrefix = "//blank:";
+
         public static FilterDocument Parse(string text, string? filePath = null)
         {
             var document = new FilterDocument
@@ -84,22 +87,125 @@ namespace Poe2FilterEditor.Services
 
             // 整块注释掉的规则（停用）：首行必须是纯粹的 Show / Hide，
             // 否则像「# Show 普通物品（示例）」这种说明性注释会被误判成规则，保存时丢掉行尾文字。
-            if (block.Count > 0)
+            // 停用规则只消费到第一个不属于规则体的行，剩余注释交给普通注释节点，避免重复消费。
+            var candidate = TryParseDisabledRule(block, start + 1);
+            if (candidate != null)
             {
-                var firstUncommented = Uncomment(block[0]).Trim();
-                var header = RuleHeader.Match(firstUncommented);
-                if (header.Success && firstUncommented.Length == header.Length)
-                {
-                    var inner = block.Select(Uncomment).ToList();
-                    var consumed = ParseRuleBody(inner, 0, header.Groups[1].Value, document, block);
-                    return start + Math.Min(consumed, block.Count);
-                }
+                document.Nodes.Add(candidate);
+                return start + candidate.OriginalLines.Count;
             }
 
             var comment = new CommentNode { LineNumber = start + 1 };
             comment.Lines.AddRange(block);
             document.Nodes.Add(comment);
             return end;
+        }
+
+        /// <summary>
+        /// 尝试把连续注释行解析成一条停用规则；只消费到第一个不属于规则体的行，
+        /// 返回 null 表示这块注释不是停用规则（普通说明注释）。
+        /// </summary>
+        private static FilterRule? TryParseDisabledRule(List<string> block, int lineNumber)
+        {
+            if (block.Count < 2)
+            {
+                return null;
+            }
+
+            var firstUncommented = Uncomment(block[0]).Trim();
+            var header = RuleHeader.Match(firstUncommented);
+            if (!header.Success || firstUncommented.Length != header.Length)
+            {
+                return null;
+            }
+
+            var rule = new FilterRule
+            {
+                LineNumber = lineNumber,
+                IsShow = !header.Groups[1].Value.Equals("Hide", StringComparison.OrdinalIgnoreCase),
+                IsDisabled = true,
+                OriginallyDisabled = true
+            };
+            rule.OriginalLines.Add(block[0]);
+
+            var consumed = 1;
+            for (var i = 1; i < block.Count; i++)
+            {
+                var inner = Uncomment(block[i]);
+                if (inner.Length == 0)
+                {
+                    // 「#」后什么都没写：属于说明注释的分隔，不视为停用规则的规则体
+                    break;
+                }
+
+                if (!char.IsWhiteSpace(inner[0]))
+                {
+                    // 顶格的 # 行属于说明注释，不属于停用规则
+                    break;
+                }
+
+                if (inner.Trim().Length == 0)
+                {
+                    // 「#」后只有空白：空注释行只在其后仍紧跟规则体时才留在规则里
+                    var nextIsBody = i + 1 < block.Count
+                        && Uncomment(block[i + 1]).Trim().Length > 0
+                        && Uncomment(block[i + 1])[0] != '#'
+                        && char.IsWhiteSpace(Uncomment(block[i + 1])[0])
+                        && IsBodyLine(Uncomment(block[i + 1]));
+                    if (!nextIsBody)
+                    {
+                        break;
+                    }
+
+                    rule.ExtraLines.Add(BlankBodyLinePrefix);
+                    consumed++;
+                    continue;
+                }
+
+                if (!IsBodyLine(inner))
+                {
+                    // 形如「# ---- 说明 ----」的装饰注释不是指令，停止消费，留给后续普通注释
+                    break;
+                }
+
+                ParseBodyLine(rule, inner.Trim());
+                consumed++;
+            }
+
+            if (consumed == 1)
+            {
+                // 只有 # Show 这一行，没有规则体：当作普通注释处理
+                return null;
+            }
+
+            rule.OriginalLines.AddRange(block.GetRange(1, consumed - 1));
+            return rule;
+        }
+
+        /// <summary>判断一行（已去掉 # 前缀）是否像规则体内容：指令/条件/注释/无法识别的「关键字 值」行。</summary>
+        private static bool IsBodyLine(string inner)
+        {
+            var trimmed = inner.Trim();
+            if (trimmed.Length == 0 || trimmed.StartsWith("#", StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            var (tokens, _) = FilterLexer.Tokenize(trimmed);
+            if (tokens.Count == 0)
+            {
+                return true;
+            }
+
+            var keyword = tokens[0];
+            if (FilterCatalog.IsCondition(keyword) || FilterCatalog.IsAction(keyword))
+            {
+                return true;
+            }
+
+            // 无法识别的指令：要求第一个词是像关键字的标识符（字母/下划线开头），
+            // 这样「---- 说明 ----」这类纯装饰注释不会被误当成停用规则的规则体。
+            return char.IsLetter(keyword[0]) || keyword[0] == '_';
         }
 
         private static int ParseRule(List<string> raw, int start, string showHide, FilterDocument document)
@@ -111,6 +217,16 @@ namespace Poe2FilterEditor.Services
                 var line = raw[end];
                 if (line.Trim().Length == 0)
                 {
+                    // 空行结束规则；连续空白行由外层统一解析为 BlankNode。
+                    // 只含空白的「缩进行」如果后面紧跟缩进的规则体内容（例如复制粘贴留下的行），
+                    // 把它当作规则体里的占位空白保留，否则后续条件会被截断成无法识别的原始行。
+                    if (line.Length > 0 && char.IsWhiteSpace(line[0]) && NextNonBlankIsBody(raw, end + 1))
+                    {
+                        body.Add(line);
+                        end++;
+                        continue;
+                    }
+
                     break;
                 }
 
@@ -137,11 +253,22 @@ namespace Poe2FilterEditor.Services
                 end++;
             }
 
-            var rule = new FilterRule { LineNumber = start + 1, IsShow = !showHide.Equals("Hide", StringComparison.OrdinalIgnoreCase) };
+            var rule = new FilterRule
+            {
+                LineNumber = start + 1,
+                IsShow = !showHide.Equals("Hide", StringComparison.OrdinalIgnoreCase),
+                HeaderComment = FilterLexer.Tokenize(raw[start]).InlineComment
+            };
             rule.OriginalLines.Add(raw[start]);
             rule.OriginalLines.AddRange(body);
             foreach (var line in body)
             {
+                if (line.Trim().Length == 0)
+                {
+                    rule.ExtraLines.Add(BlankBodyLinePrefix + line);
+                    continue;
+                }
+
                 ParseBodyLine(rule, line.Trim());
             }
 
@@ -149,35 +276,28 @@ namespace Poe2FilterEditor.Services
             return end;
         }
 
-        /// <summary>解析被整块注释的规则，返回消耗的行数。</summary>
-        private static int ParseRuleBody(List<string> inner, int start, string showHide,
-            FilterDocument document, List<string> originalCommentLines)
+        /// <summary>跳过空行后，下一行是否是缩进的规则体内容（不是新规则 / 顶格注释 / 文件结尾）。</summary>
+        private static bool NextNonBlankIsBody(List<string> raw, int from)
         {
-            var rule = new FilterRule
+            var i = from;
+            while (i < raw.Count && raw[i].Trim().Length == 0)
             {
-                LineNumber = start + 1,
-                IsShow = !showHide.Equals("Hide", StringComparison.OrdinalIgnoreCase),
-                IsDisabled = true,
-                OriginallyDisabled = true
-            };
-
-            rule.OriginalLines.AddRange(originalCommentLines);
-
-            var index = start + 1;
-            while (index < inner.Count)
-            {
-                var line = inner[index];
-                if (line.Trim().Length == 0 || !char.IsWhiteSpace(line[0]))
-                {
-                    break;
-                }
-
-                ParseBodyLine(rule, line.Trim());
-                index++;
+                i++;
             }
 
-            document.Nodes.Add(rule);
-            return index;
+            if (i >= raw.Count)
+            {
+                return false;
+            }
+
+            var line = raw[i];
+            if (!char.IsWhiteSpace(line[0]))
+            {
+                return false;
+            }
+
+            var trimmed = line.TrimStart();
+            return !trimmed.StartsWith("#", StringComparison.Ordinal);
         }
 
         private static string Uncomment(string line)

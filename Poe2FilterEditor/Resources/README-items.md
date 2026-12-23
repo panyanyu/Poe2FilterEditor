@@ -72,6 +72,7 @@
 - 内置译名以 poe2db.cn 的国服数据为准；若与游戏内文本不一致（例如补丁后临时改名），以游戏内为准并补录覆盖。
 - 类别中文名同样按国服：`Augment → 增幅器`、`Stackable Currency → 可堆叠通货`、`Tower Shields → 塔盾`、`Crest Shields → 纹章盾`、`Targes → 圆盾`、`Bucklers → 轻盾`、`Traps → 陷阱`、`Flails → 连枷`、`Talismans → 魔符`、`Body Armours → 护甲`、`Bows → 弓类`、`Crossbows → 战弩`、`Spears → 战矛`、`Quarterstaves → 节杖`、`Staves → 长杖`、`Claws → 爪类`、`Life Flasks → 生命药剂`、`Mana Flasks → 魔力药剂`、`Incubators → 孕育石`、`Inscribed Ultimatum → 贪婪战书`、`Trial Coins → 试炼硬币`、`Map Fragments → 地图碎片`、`Relics → 遗物`、`Coin → 硬币`。
 - 如果某个英文名在表里查不到，界面会用琥珀色 `?` 标记并显示英文原名，**绝不会**丢失或改写原值。
+- 1.0 中少数中文名对应多个英文基底（如「隐士束衣」同时对应 `Anchorite Garb` 与 `Hermit Garb`）；按中文名查询会保留全部条目，补录覆盖按英文名精确匹配并同步更新中文索引。
 - 数据规模（1.0）：2553 条基底、514 件传奇、50 个类别；`items` 里不再混入传奇名或技能名，传奇统一放在 `uniques`。
 - `Rune`、`Soul Core` 不再作为独立类别，统一归入 `Augment`；`Waystone`、`Idol`、`Rune`、`Soul Core`、`Essence`、三种未切割宝石与 `Prospero's Coin` 由脚本的手工清单补充。
 - poe2db 类别页尚未列出基底的新传奇（如 `Graveturn Bell`、`Silver Wolves Heirloom`、`Vow of Noama`）暂未收录，待站点补齐后重跑脚本即可；旧版传奇 `The Wailing Wall`（悲泣之壁，基底 `Effigial Tower Shield → 塑像塔盾`）由脚本的手工清单保留。

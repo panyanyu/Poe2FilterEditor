@@ -73,7 +73,38 @@ namespace Poe2FilterEditor.ViewModels
 
         public bool ShowChinese { get; private set; }
 
+        /// <summary>是否把非标准比较符归一化后再显示 RuleText（与预览/保存设置保持一致）。</summary>
+        public bool NormalizeOperators { get; set; }
+
+        /// <summary>当前过滤器文件路径，用于解析音效相对路径。</summary>
+        public string? FilterFilePath { get; private set; }
+
+        /// <summary>设置里的音效根目录，用于解析音效相对路径。</summary>
+        public string? SoundRootDirectory { get; private set; }
+
         public string Title { get; set; } = string.Empty;
+
+        public void SetFilePath(string? path)
+        {
+            if (FilterFilePath == path)
+            {
+                return;
+            }
+
+            FilterFilePath = path;
+            RaisePropertyChanged(nameof(SoundStatus));
+        }
+
+        public void SetSoundRoot(string? root)
+        {
+            if (SoundRootDirectory == root)
+            {
+                return;
+            }
+
+            SoundRootDirectory = root;
+            RaisePropertyChanged(nameof(SoundStatus));
+        }
 
         public bool IsShow => Model.IsShow;
 
@@ -549,7 +580,7 @@ namespace Poe2FilterEditor.ViewModels
 
         // ==================== 生成文本 ====================
 
-        public string RuleText => string.Join(Environment.NewLine, FilterWriter.WriteRule(Model, false));
+        public string RuleText => string.Join(Environment.NewLine, FilterWriter.WriteRule(Model, NormalizeOperators));
 
         public void RefreshText()
         {

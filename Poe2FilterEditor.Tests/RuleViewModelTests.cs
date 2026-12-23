@@ -245,5 +245,51 @@ namespace Poe2FilterEditor.Tests
                 Assert.Null(rule.FindCondition("ItemLevel"));
             });
         }
+
+        [Fact]
+        public void 音效状态会按当前过滤器路径解析相对路径()
+        {
+            RunSta(() =>
+            {
+                var database = ItemDatabase.Load(AppContext.BaseDirectory,
+                    Path.Combine(Path.GetTempPath(), "poe2-soundctx-" + Guid.NewGuid().ToString("N") + ".json"));
+                var dir = Path.Combine(Path.GetTempPath(), "poe2-sounddir-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(Path.Combine(dir, "sounds"));
+
+                try
+                {
+                    File.WriteAllBytes(Path.Combine(dir, "sounds", "a.mp3"), new byte[] { 1 });
+                    var document = FilterParser.Parse(
+                        "Show\n    Class \"Currency\"\n    CustomAlertSound \"sounds/a.mp3\" 300\n", null);
+                    var vm = new RuleViewModel(document.Rules.Single(), database, showChinese: true);
+
+                    Assert.Contains("未找到", vm.SoundStatus);
+                    vm.SetFilePath(Path.Combine(dir, "x.filter"));
+                    Assert.Contains("已找到", vm.SoundStatus);
+                }
+                finally
+                {
+                    Directory.Delete(dir, true);
+                }
+            });
+        }
+
+        [Fact]
+        public void 归一化设置会影响规则文本()
+        {
+            RunSta(() =>
+            {
+                var database = ItemDatabase.Load(AppContext.BaseDirectory,
+                    Path.Combine(Path.GetTempPath(), "poe2-norm-" + Guid.NewGuid().ToString("N") + ".json"));
+                var document = FilterParser.Parse("Show\n    Class == \"Currency\"\n", null);
+                var vm = new RuleViewModel(document.Rules.Single(), database, showChinese: true);
+
+                Assert.Contains("==", vm.RuleText);
+                vm.NormalizeOperators = true;
+                vm.RefreshText();
+                Assert.DoesNotContain("==", vm.RuleText);
+                Assert.Contains("Class \"Currency\"", vm.RuleText);
+            });
+        }
     }
 }

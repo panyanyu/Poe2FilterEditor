@@ -46,6 +46,19 @@ namespace Poe2FilterEditor.Services
                 issues.Add(new ValidationIssue(IssueSeverity.Warning, "规则没有任何条件与动作，将被客户端忽略。", rule));
             }
 
+            // 同一关键字 + 同一比较符重复出现时才提示（ItemLevel >= 50 / ItemLevel < 60 这类区间写法是合法的）
+            var duplicateConditions = rule.Conditions
+                .GroupBy(c => (Keyword: c.Keyword.ToUpperInvariant(), c.Op))
+                .Where(g => g.Count() > 1)
+                .Select(g => g.First())
+                .ToList();
+            foreach (var condition in duplicateConditions)
+            {
+                var op = condition.Op == CompareOp.Implicit ? string.Empty : " " + condition.OpSymbol;
+                issues.Add(new ValidationIssue(IssueSeverity.Warning,
+                    $"同一规则中重复出现相同条件「{FilterCatalog.ChineseOfCondition(condition.Keyword)}{op}」，建议合并为一条。", rule));
+            }
+
             foreach (var condition in rule.Conditions)
             {
                 if (!condition.IsKnown)
@@ -63,6 +76,7 @@ namespace Poe2FilterEditor.Services
                 {
                     case "BASETYPE":
                     {
+                        var classValues = GetClassValues(rule);
                         foreach (var value in condition.Values)
                         {
                             var entry = database.Lookup(value);
@@ -72,8 +86,8 @@ namespace Poe2FilterEditor.Services
                                     $"物品名「{value}」不在内置国服映射表中，界面会显示英文原名。", rule));
                             }
 
-                            if (entry.ClassEn.Length > 0 && !entry.ClassEn.Equals(GetClassValue(rule), StringComparison.OrdinalIgnoreCase)
-                                && GetClassValue(rule).Length > 0)
+                            if (entry.ClassEn.Length > 0 && classValues.Count > 0
+                                && !classValues.Contains(entry.ClassEn, StringComparer.OrdinalIgnoreCase))
                             {
                                 issues.Add(new ValidationIssue(IssueSeverity.Warning,
                                     $"「{entry.NameCn}」属于类别 {database.ChineseClassName(entry.ClassEn)}，与本规则中的类别不一致。", rule));
@@ -91,6 +105,11 @@ namespace Poe2FilterEditor.Services
                             {
                                 issues.Add(new ValidationIssue(IssueSeverity.Warning,
                                     $"类别「{value}」在 1.0 中已废弃：{hint}", rule));
+                            }
+                            else if (!database.HasClass(value))
+                            {
+                                issues.Add(new ValidationIssue(IssueSeverity.Warning,
+                                    $"类别「{value}」不在内置类别表中，可能是拼写错误或已被删除。", rule));
                             }
                             else if (database.ChineseClassName(value) == value)
                             {
@@ -115,6 +134,20 @@ namespace Poe2FilterEditor.Services
                         break;
                     }
 
+                    case "SOCKETS":
+                    {
+                        foreach (var value in condition.Values)
+                        {
+                            if (!int.TryParse(value, out _) && !IsSocketColorGroup(value))
+                            {
+                                issues.Add(new ValidationIssue(IssueSeverity.Warning,
+                                    "Sockets 的值应为数字（例如 >= 3）或颜色组合（例如 \"R-G-B\"）。", rule));
+                            }
+                        }
+
+                        break;
+                    }
+
                     case "ITEMLEVEL":
                     case "DROPLEVEL":
                     case "AREALEVEL":
@@ -124,6 +157,7 @@ namespace Poe2FilterEditor.Services
                     case "WAYSTONETIER":
                     case "MAPTIER":
                     case "LINKEDSOCKETS":
+                    case "UNIDENTIFIEDITEMTIER":
                     case "HEIGHT":
                     case "WIDTH":
                     {
@@ -219,7 +253,13 @@ namespace Poe2FilterEditor.Services
             }
         }
 
-        private static string GetClassValue(FilterRule rule) => rule.FindCondition("Class")?.FirstValue ?? string.Empty;
+        private static List<string> GetClassValues(FilterRule rule) =>
+            rule.FindConditions("Class").SelectMany(c => c.Values).ToList();
+
+        private static bool IsSocketColorGroup(string value) =>
+            value.Length > 0 && value.All(ch =>
+                ch == '-' || ch == 'r' || ch == 'g' || ch == 'b' || ch == 'w' || ch == 'a'
+                || ch == 'R' || ch == 'G' || ch == 'B' || ch == 'W' || ch == 'A');
 
         private static bool IsByte(string value) => byte.TryParse(value, out _);
     }

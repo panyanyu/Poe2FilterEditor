@@ -254,5 +254,82 @@ namespace Poe2FilterEditor.Tests
             Assert.Equal("#FF7800", color.ToHexText());
             Assert.Equal("255 120 0 255", color.ToRgbText());
         }
+
+        [Fact]
+        public void 停用规则后紧跟普通注释时不会重复消费注释()
+        {
+            const string text = "# Show\n#   Class \"Currency\"\n# 分隔注释\n";
+            var document = FilterParser.Parse(text, null);
+
+            var rule = Assert.Single(document.Rules);
+            Assert.True(rule.IsDisabled);
+            Assert.Equal("Currency", rule.FindCondition("Class")!.FirstValue);
+
+            var comment = Assert.Single(document.Nodes.OfType<CommentNode>());
+            Assert.Equal("# 分隔注释", comment.Lines.Single());
+            Assert.Equal(text, FilterWriter.Write(document));
+        }
+
+        [Fact]
+        public void 只有标题注释没有规则体时不会被误判为停用规则()
+        {
+            const string text = "# Show\n# really a comment\n";
+            var document = FilterParser.Parse(text, null);
+
+            Assert.Empty(document.Rules);
+            var comment = Assert.Single(document.Nodes.OfType<CommentNode>());
+            Assert.Equal(2, comment.Lines.Count);
+            Assert.Equal(text, FilterWriter.Write(document));
+        }
+
+        [Fact]
+        public void 装饰性注释开头的块不会被当成停用规则体()
+        {
+            const string text = "# Hide\n# ---- 说明 ----\n#     Class \"Currency\"\n";
+            var document = FilterParser.Parse(text, null);
+
+            Assert.Empty(document.Rules);
+            Assert.Equal(text, FilterWriter.Write(document));
+        }
+
+        [Fact]
+        public void 停用规则的行号对应文件实际行号()
+        {
+            const string text = "Show\n    Class \"Currency\"\n\n# Show\n#   Class \"Stackable Currency\"\n";
+            var document = FilterParser.Parse(text, null);
+
+            var rule = document.Rules.Single(r => r.IsDisabled);
+            Assert.Equal(4, rule.LineNumber);
+        }
+
+        [Fact]
+        public void 规则体后的缩进空白行不会吃掉下一条条件()
+        {
+            // 第 3 行是 4 个空格（无其他内容），以前的实现会把规则截断在这里
+            const string text = "Show\n    Class \"Stackable Currency\"\n    \n    BaseType \"Divine Orb\"\n";
+            var document = FilterParser.Parse(text, null);
+
+            var rule = Assert.Single(document.Rules);
+            Assert.Equal("Divine Orb", rule.FindCondition("BaseType")?.FirstValue);
+            Assert.Equal(text, FilterWriter.Write(document));
+
+            rule.IsShow = false;
+            rule.MarkModified();
+            Assert.Contains("BaseType \"Divine Orb\"", FilterWriter.Write(document));
+        }
+
+        [Fact]
+        public void 规则头行尾注释在修改后仍保留()
+        {
+            const string text = "Show # 说明\n    Class \"Currency\"\n";
+            var document = FilterParser.Parse(text, null);
+            var rule = document.Rules.Single();
+            Assert.Equal("说明", rule.HeaderComment);
+
+            rule.IsShow = false;
+            rule.MarkModified();
+            var written = FilterWriter.Write(document);
+            Assert.Contains("Hide    # 说明", written);
+        }
     }
 }

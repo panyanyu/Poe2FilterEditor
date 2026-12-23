@@ -274,5 +274,117 @@ namespace Poe2FilterEditor.Tests
             Assert.Contains(issues, i => i.Severity == IssueSeverity.Error && i.Message.Contains("边框颜色"));
             Assert.Contains(issues, i => i.Severity == IssueSeverity.Info && i.Message.Contains("=="));
         }
+
+        [Fact]
+        public void 多类别规则中的物品只要命中任一类别就不误报()
+        {
+            var database = CreateDatabase();
+            const string text = "Show\n    Class \"Currency\" \"Belts\"\n    BaseType \"Heavy Belt\"\n";
+            var document = FilterParser.Parse(text, null);
+
+            var issues = ValidationService.Validate(document, database, null);
+
+            Assert.DoesNotContain(issues, i => i.Message.Contains("与本规则中的类别不一致"));
+        }
+
+        [Fact]
+        public void 未知类别会给出警告()
+        {
+            var database = CreateDatabase();
+            const string text = "Show\n    Class \"Helmet\"\n    BaseType \"Heavy Belt\"\n";
+            var document = FilterParser.Parse(text, null);
+
+            var issues = ValidationService.Validate(document, database, null);
+
+            Assert.Contains(issues, i => i.Severity == IssueSeverity.Warning && i.Message.Contains("Helmet"));
+        }
+
+        [Fact]
+        public void 重复条件会提示合并()
+        {
+            var database = CreateDatabase();
+            const string text = "Show\n    Class \"Currency\"\n    Class \"Belts\"\n";
+            var document = FilterParser.Parse(text, null);
+
+            var issues = ValidationService.Validate(document, database, null);
+
+            Assert.Contains(issues, i => i.Severity == IssueSeverity.Warning && i.Message.Contains("重复出现"));
+        }
+
+        [Fact]
+        public void 新增的1点0条件与Sockets写法可被识别()
+        {
+            var database = CreateDatabase();
+            const string text = "Show\n    Sockets >= 3\n    UnidentifiedItemTier >= 3\n    TwiceCorrupted True\n    AlwaysShow True\n    HasVaalUniqueMod True\n";
+            var document = FilterParser.Parse(text, null);
+
+            var issues = ValidationService.Validate(document, database, null);
+
+            Assert.DoesNotContain(issues, i => i.Message.Contains("未识别"));
+            Assert.Contains(document.Rules.Single().Conditions, c => c.Keyword == "Sockets" && c.Values.Contains("3") && c.Op == CompareOp.GreaterOrEqual);
+        }
+
+        [Fact]
+        public void Sockets条件值是非法文本时会给出警告()
+        {
+            var database = CreateDatabase();
+            const string text = "Show\n    Sockets \"xyz\"\n";
+            var document = FilterParser.Parse(text, null);
+
+            var issues = ValidationService.Validate(document, database, null);
+
+            Assert.Contains(issues, i => i.Severity == IssueSeverity.Warning && i.Message.Contains("Sockets"));
+        }
+
+        [Fact]
+        public void 中文重名条目会全部保留并可查询()
+        {
+            var database = CreateDatabase();
+
+            var entries = database.LookupChinese("隐士束衣");
+
+            Assert.Equal(2, entries.Count);
+            Assert.Contains(entries, e => e.NameEn == "Anchorite Garb");
+            Assert.Contains(entries, e => e.NameEn == "Hermit Garb");
+            Assert.NotNull(database.TryLookupChinese("隐士束衣"));
+        }
+
+        [Fact]
+        public void 补录同名中文条目会覆盖旧条目的中文索引()
+        {
+            var database = CreateDatabase();
+            var userFile = database.UserFilePath!;
+
+            try
+            {
+                database.AddOrUpdateUserItem("Anchorite Garb", "自定义束衣", "Body Armours");
+                Assert.Single(database.LookupChinese("自定义束衣"));
+                Assert.DoesNotContain(database.LookupChinese("隐士束衣"), e => e.NameEn == "Anchorite Garb");
+
+                database.AddOrUpdateUserItem("Anchorite Garb", "另一件束衣", "Body Armours");
+                Assert.Empty(database.LookupChinese("自定义束衣"));
+                Assert.Single(database.LookupChinese("另一件束衣"));
+            }
+            finally
+            {
+                if (File.Exists(userFile))
+                {
+                    File.Delete(userFile);
+                }
+            }
+        }
+
+        [Fact]
+        public void 新版样例过滤器不再触发未识别条件警告()
+        {
+            var database = CreateDatabase();
+            var document = FilterParser.Parse(
+                File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "xx-1.0.filter")), null);
+
+            var issues = ValidationService.Validate(document, database, null);
+
+            Assert.DoesNotContain(issues, i => i.Message.Contains("未识别"));
+            Assert.DoesNotContain(issues, i => i.Message.Contains("Sockets"));
+        }
     }
 }

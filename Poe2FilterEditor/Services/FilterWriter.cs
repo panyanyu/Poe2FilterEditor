@@ -57,7 +57,13 @@ namespace Poe2FilterEditor.Services
         /// <summary>生成单条规则的文本行（不含启用/停用前缀）。</summary>
         public static List<string> BuildRuleLines(FilterRule rule, bool normalizeOperators)
         {
-            var lines = new List<string> { rule.IsShow ? "Show" : "Hide" };
+            var header = rule.IsShow ? "Show" : "Hide";
+            if (!string.IsNullOrWhiteSpace(rule.HeaderComment))
+            {
+                header += $"    # {rule.HeaderComment}";
+            }
+
+            var lines = new List<string> { header };
 
             foreach (var condition in rule.Conditions)
             {
@@ -71,6 +77,13 @@ namespace Poe2FilterEditor.Services
 
             foreach (var extra in rule.ExtraLines)
             {
+                // 停用规则里保留的空白行占位（Parser 生成）：写回时还原为空白行
+                if (extra.StartsWith(FilterParser.BlankBodyLinePrefix, StringComparison.Ordinal))
+                {
+                    lines.Add(Indent + extra.Substring(FilterParser.BlankBodyLinePrefix.Length));
+                    continue;
+                }
+
                 lines.Add(Indent + extra);
             }
 

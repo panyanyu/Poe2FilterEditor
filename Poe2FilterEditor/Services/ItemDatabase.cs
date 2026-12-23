@@ -41,7 +41,7 @@ namespace Poe2FilterEditor.Services
         };
 
         private readonly Dictionary<string, ItemEntry> _byEnglishName = new(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, ItemEntry> _byChineseName = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, List<ItemEntry>> _byChineseName = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, ClassEntry> _classes = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<ItemEntry> _userEntries = new();
         private readonly List<UniqueEntry> _uniques = new();
@@ -233,14 +233,23 @@ namespace Poe2FilterEditor.Services
             // 用户条目优先覆盖内置条目
             if (_byEnglishName.TryGetValue(entry.NameEn, out var existing))
             {
-                _byChineseName.Remove(existing.NameCn);
+                RemoveChineseIndex(existing);
                 _byEnglishName.Remove(entry.NameEn);
             }
 
             _byEnglishName[entry.NameEn] = entry;
             if (!string.IsNullOrWhiteSpace(entry.NameCn))
             {
-                _byChineseName[entry.NameCn] = entry;
+                // 1.0 中同一中文名可能对应多个英文基底（例如「强盗之锤」「战镐」）：
+                // 索引里保留全部条目，后写入的条目排在前面（用户条目优先）。
+                if (!_byChineseName.TryGetValue(entry.NameCn, out var list))
+                {
+                    list = new List<ItemEntry>();
+                    _byChineseName[entry.NameCn] = list;
+                }
+
+                list.RemoveAll(e => e.NameEn.Equals(entry.NameEn, StringComparison.OrdinalIgnoreCase));
+                list.Insert(0, entry);
             }
 
             if (isUser)
@@ -256,6 +265,34 @@ namespace Poe2FilterEditor.Services
                     _userEntries.Add(entry);
                 }
             }
+        }
+
+        private void RemoveChineseIndex(ItemEntry entry)
+        {
+            if (string.IsNullOrWhiteSpace(entry.NameCn)
+                || !_byChineseName.TryGetValue(entry.NameCn, out var list))
+            {
+                return;
+            }
+
+            list.RemoveAll(e => e.NameEn.Equals(entry.NameEn, StringComparison.OrdinalIgnoreCase));
+            if (list.Count == 0)
+            {
+                _byChineseName.Remove(entry.NameCn);
+            }
+        }
+
+        /// <summary>类别是否在内置类别表中（按英文名或中文名判断）。</summary>
+        public bool HasClass(string classNameOrEn)
+        {
+            if (string.IsNullOrWhiteSpace(classNameOrEn))
+            {
+                return false;
+            }
+
+            return _classes.Values.Any(c =>
+                c.En.Equals(classNameOrEn, StringComparison.OrdinalIgnoreCase)
+                || c.Cn.Equals(classNameOrEn, StringComparison.OrdinalIgnoreCase));
         }
 
         public string ChineseClassName(string classEn)
@@ -292,7 +329,11 @@ namespace Poe2FilterEditor.Services
         }
 
         public ItemEntry? TryLookupChinese(string nameCn) =>
-            _byChineseName.TryGetValue(nameCn, out var entry) ? entry : null;
+            _byChineseName.TryGetValue(nameCn, out var list) && list.Count > 0 ? list[0] : null;
+
+        /// <summary>按中文名查找所有对应条目（1.0 中同一中文名可能对应多个英文基底）。</summary>
+        public IReadOnlyList<ItemEntry> LookupChinese(string nameCn) =>
+            _byChineseName.TryGetValue(nameCn, out var list) ? list.ToList() : Array.Empty<ItemEntry>();
 
         public IEnumerable<ItemEntry> Search(string? query, string? classEn = null)
         {

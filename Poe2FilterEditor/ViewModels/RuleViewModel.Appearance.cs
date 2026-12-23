@@ -235,7 +235,7 @@ namespace Poe2FilterEditor.ViewModels
                     return "尚未设置音效。可以点「按物品中文名生成路径」快速生成。";
                 }
 
-                if (SoundService.Exists(SoundPath, null, null))
+                if (SoundService.Exists(SoundPath, FilterFilePath, SoundRootDirectory))
                 {
                     return "已找到本地音效文件。";
                 }

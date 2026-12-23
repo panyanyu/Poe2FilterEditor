@@ -816,7 +816,7 @@ Show
 # 卓越装备 - 三孔
 Show
     Corrupted False
-    Sockets "3" "4" 
+    Sockets >= 3
     Class "Body Armours" "Bows" "Crossbows" "Quarterstaves" "Staves" "Two Hand Maces" "Talismans" 
     SetBorderColor 255 120 0 255
     SetBackgroundColor 70 30 0 220
@@ -829,7 +829,7 @@ Show
 # 卓越装备 - 两孔武器
 Show
     Corrupted False
-    Sockets "2" "3" 
+    Sockets >= 2
     Class "One Hand Maces" "Sceptres" "Tower Shields" "Crest Shields" "Targes" "Spears" "Wands" "Bucklers" "Foci" 
     SetBorderColor 255 120 0 255
     SetBackgroundColor 70 30 0 220
@@ -842,7 +842,7 @@ Show
 # 卓越装备 - 两孔手头鞋
 Show
     Corrupted False
-    Sockets "2" "3" 
+    Sockets >= 2
     Class "Gloves" "Helmets" "Boots" 
     SetBorderColor 255 200 0 255
     SetBackgroundColor 60 50 0 240
@@ -1408,13 +1408,11 @@ Hide
 
 # 低连数装备
 Hide
-    LinkedSockets 1
-    LinkedSockets 2
+    LinkedSockets <= 2
     Rarity Normal
 
 Hide
-    LinkedSockets 1
-    LinkedSockets 2
+    LinkedSockets <= 2
     Rarity Magic
     ItemLevel < 60
 

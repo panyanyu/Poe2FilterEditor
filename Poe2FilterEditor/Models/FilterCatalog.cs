@@ -109,6 +109,7 @@ namespace Poe2FilterEditor.Models
             new("WaystoneTier", "引路石阶级", ConditionValueKind.Number, false, null, "引路石的阶级。"),
             new("MapTier", "地图阶级", ConditionValueKind.Number, false, null, "地图阶级。"),
             new("LinkedSockets", "已连接插槽", ConditionValueKind.Number, false, null, "最大连接插槽数。"),
+            new("Sockets", "插槽", ConditionValueKind.Text, true, null, "插槽数量或颜色组合，例如 Sockets >= 3 或 Sockets \"R-G-B\"。"),
             new("Height", "高度", ConditionValueKind.Number, false, null, "物品占用的高度格数。"),
             new("Width", "宽度", ConditionValueKind.Number, false, null, "物品占用的宽度格数。"),
             new("Corrupted", "已腐化", ConditionValueKind.Boolean, false, null, "物品是否被腐化。"),
@@ -125,6 +126,10 @@ namespace Poe2FilterEditor.Models
             new("UberBlightedMap", "高级菌潮地图", ConditionValueKind.Boolean, false, null, "是否为高级菌潮地图。"),
             new("TransfiguredGem", "变体宝石", ConditionValueKind.Boolean, false, null, "是否为变体宝石。"),
             new("IsVaalUnique", "瓦尔传奇", ConditionValueKind.Boolean, false, null, "是否为瓦尔传奇物品。"),
+            new("HasVaalUniqueMod", "瓦尔传奇词缀", ConditionValueKind.Boolean, false, null, "是否带有瓦尔传奇词缀（1.0）。"),
+            new("TwiceCorrupted", "双重腐化", ConditionValueKind.Boolean, false, null, "是否为双重腐化物品（1.0）。"),
+            new("AlwaysShow", "始终显示", ConditionValueKind.Boolean, false, null, "是否始终显示（1.0）。"),
+            new("UnidentifiedItemTier", "未鉴定等级", ConditionValueKind.Number, false, null, "未鉴定物品的阶级（1.0）。"),
             new("HasCruciblePassiveTree", "熔炉天赋树", ConditionValueKind.Boolean, false, null, "是否带有熔炉天赋树。")
         };
 

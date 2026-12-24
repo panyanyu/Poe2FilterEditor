@@ -1,12 +1,13 @@
 using System;
-using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Poe2FilterEditor.Models;
 using Poe2FilterEditor.Services;
 using Poe2FilterEditor.ViewModels;
@@ -17,6 +18,7 @@ namespace Poe2FilterEditor.Views
     {
         private readonly MainViewModel _vm;
         private MediaPlayer? _mediaPlayer;
+        private double _lastPreviewWidth = 440;
 
         public MainWindow()
         {
@@ -29,6 +31,12 @@ namespace Poe2FilterEditor.Views
 
             Loaded += OnLoaded;
             Closing += OnClosing;
+            Closed += (_, _) =>
+            {
+                _mediaPlayer?.Stop();
+                _mediaPlayer?.Close();
+                _mediaPlayer = null;
+            };
         }
 
         private void OnLoaded(object sender, RoutedEventArgs e)
@@ -39,6 +47,9 @@ namespace Poe2FilterEditor.Views
                 Height = _vm.Settings.WindowHeight;
             }
 
+            RulesColumn.Width = new GridLength(Math.Clamp(_vm.Settings.RulesPaneWidth, 240, 560));
+            _lastPreviewWidth = Math.Clamp(_vm.Settings.PreviewPaneWidth, 280, 760);
+            ApplyPreviewVisibility();
             UpdatePlaceholder();
         }
 
@@ -52,7 +63,36 @@ namespace Poe2FilterEditor.Views
 
             _vm.Settings.WindowWidth = Width;
             _vm.Settings.WindowHeight = Height;
+            _vm.Settings.RulesPaneWidth = RulesColumn.ActualWidth > 0 ? RulesColumn.ActualWidth : RulesColumn.Width.Value;
+            if (!_vm.Settings.PreviewCollapsed)
+            {
+                _vm.Settings.PreviewPaneWidth = PreviewColumn.ActualWidth > 0 ? PreviewColumn.ActualWidth : PreviewColumn.Width.Value;
+            }
+
             SettingsService.Save(_vm.Settings);
+        }
+
+        private void ApplyPreviewVisibility()
+        {
+            var collapsed = _vm.Settings.PreviewCollapsed;
+            PreviewColumn.MinWidth = collapsed ? 0 : 280;
+            PreviewColumn.Width = collapsed ? new GridLength(0) : new GridLength(_lastPreviewWidth);
+            PreviewPane.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
+            PreviewSplitter.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
+            PreviewSplitterColumn.Width = collapsed ? new GridLength(0) : new GridLength(1);
+            PreviewToggleButton.Content = collapsed ? "展开文本预览" : "收起文本预览";
+        }
+
+        private void OnTogglePreviewPane(object sender, RoutedEventArgs e)
+        {
+            if (!_vm.Settings.PreviewCollapsed)
+            {
+                _lastPreviewWidth = PreviewColumn.ActualWidth > 0 ? PreviewColumn.ActualWidth : _lastPreviewWidth;
+            }
+
+            _vm.Settings.PreviewCollapsed = !_vm.Settings.PreviewCollapsed;
+            SettingsService.Save(_vm.Settings);
+            ApplyPreviewVisibility();
         }
 
         private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -60,6 +100,15 @@ namespace Poe2FilterEditor.Views
             if (e.PropertyName == nameof(MainViewModel.SelectedBlock) && _vm.SelectedBlock != null)
             {
                 PreviewList.ScrollIntoView(_vm.SelectedBlock);
+            }
+            else if (e.PropertyName == nameof(MainViewModel.SelectedEntry) && _vm.SelectedEntry != null)
+            {
+                // 右栏点击文本 / 问题定位 / 撤销后反向把左栏选中项滚入可视区
+                var entry = _vm.SelectedEntry;
+                Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+                {
+                    RuleList.ScrollIntoView(entry);
+                }));
             }
             else if (e.PropertyName == nameof(MainViewModel.SearchText))
             {
@@ -72,11 +121,23 @@ namespace Poe2FilterEditor.Views
             SearchPlaceholder.Visibility = string.IsNullOrEmpty(_vm.SearchText) ? Visibility.Visible : Visibility.Collapsed;
         }
 
+        private void OnClearSearch(object sender, RoutedEventArgs e)
+        {
+            _vm.SearchText = string.Empty;
+            SearchBox.Focus();
+        }
+
+        private void OnSaveSampleAs(object sender, RoutedEventArgs e) => _vm.SaveAs();
+
         // ==================== 快捷键 ====================
 
         protected override void OnPreviewKeyDown(KeyEventArgs e)
         {
             base.OnPreviewKeyDown(e);
+            if (e.Handled)
+            {
+                return;
+            }
 
             var ctrl = (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control;
             var shift = (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
@@ -105,6 +166,22 @@ namespace Poe2FilterEditor.Views
                 _vm.NewCommand.Execute(null);
                 e.Handled = true;
             }
+            else if (ctrl && e.Key == Key.F)
+            {
+                SearchBox.Focus();
+                SearchBox.SelectAll();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Escape && ReferenceEquals(Keyboard.FocusedElement, SearchBox))
+            {
+                if (!string.IsNullOrEmpty(_vm.SearchText))
+                {
+                    _vm.SearchText = string.Empty;
+                }
+
+                RuleList.Focus();
+                e.Handled = true;
+            }
             else if (ctrl && e.Key == Key.Z && !inTextBox)
             {
                 _vm.UndoCommand.Execute(null);
@@ -120,7 +197,7 @@ namespace Poe2FilterEditor.Views
                 _vm.DuplicateRuleCommand.Execute(null);
                 e.Handled = true;
             }
-            else if (e.Key == Key.Delete && !inTextBox)
+            else if (e.Key == Key.Delete && !inTextBox && Keyboard.FocusedElement is not ButtonBase)
             {
                 _vm.DeleteRuleCommand.Execute(null);
                 e.Handled = true;
@@ -132,13 +209,53 @@ namespace Poe2FilterEditor.Views
             }
         }
 
+        // ==================== 左栏列表交互 ====================
+
+        private void OnRuleListPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (e.OriginalSource is not DependencyObject source)
+            {
+                return;
+            }
+
+            var item = FindAncestor<ListBoxItem>(source, RuleList);
+            if (item?.DataContext is SectionEntry section)
+            {
+                // 点击分组标题只折叠/展开，不抢占当前选中规则
+                _vm.ToggleSectionExpanded(section);
+                e.Handled = true;
+            }
+        }
+
+        private void OnRuleListPreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (e.OriginalSource is not DependencyObject source)
+            {
+                return;
+            }
+
+            var item = FindAncestor<ListBoxItem>(source, RuleList);
+            if (item?.DataContext is RuleViewModel)
+            {
+                RuleList.SelectedItem = item;
+            }
+        }
+
+        private void OnRuleListSelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            // 键盘上下键万一落到分组标题上，退回当前选中的规则
+            if (RuleList.SelectedItem is SectionEntry)
+            {
+                RuleList.SelectedItem = _vm.SelectedEntry;
+            }
+        }
+
         // ==================== 物品 / 类别 ====================
 
         private void OnAddItem(object sender, RoutedEventArgs e)
         {
-            if (_vm.SelectedRule == null)
+            if (!EnsureRuleSelected())
             {
-                MessageBox.Show("请先在左侧选择一条规则。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
@@ -149,11 +266,50 @@ namespace Poe2FilterEditor.Views
             }
         }
 
-        private void OnAddUnique(object sender, RoutedEventArgs e)
+        private void OnEditItems(object sender, RoutedEventArgs e)
         {
             if (_vm.SelectedRule == null)
             {
-                MessageBox.Show("请先在左侧选择一条规则。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            var existing = _vm.SelectedRule.ItemChips.Select(c => c.NameEn).ToList();
+            var picked = ItemPickerWindow.ManageItems(this, _vm.Database, existing);
+            if (picked != null)
+            {
+                _vm.ReplaceItemsOnSelected(picked);
+            }
+        }
+
+        private void OnItemChipClick(object sender, MouseButtonEventArgs e)
+        {
+            if (IsInsideButton(e.OriginalSource as DependencyObject) || e.ChangedButton != MouseButton.Left)
+            {
+                return;
+            }
+
+            OnEditItems(sender, new RoutedEventArgs());
+        }
+
+        private void OnClassChipClick(object sender, MouseButtonEventArgs e)
+        {
+            if (IsInsideButton(e.OriginalSource as DependencyObject) || _vm.SelectedRule == null)
+            {
+                return;
+            }
+
+            var existing = _vm.SelectedRule.ClassChips.Select(c => c.NameEn).ToList();
+            var picked = ItemPickerWindow.ManageClasses(this, _vm.Database, existing);
+            if (picked != null)
+            {
+                _vm.ReplaceClassesOnSelected(picked);
+            }
+        }
+
+        private void OnAddUnique(object sender, RoutedEventArgs e)
+        {
+            if (!EnsureRuleSelected())
+            {
                 return;
             }
 
@@ -168,15 +324,26 @@ namespace Poe2FilterEditor.Views
         {
             if (_vm.SelectedRule == null)
             {
-                MessageBox.Show("请先在左侧选择一条规则。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
-            var classes = ItemPickerWindow.PickClasses(this, _vm.Database);
-            if (classes != null && classes.Count > 0)
+            var existing = _vm.SelectedRule.ClassChips.Select(c => c.NameEn).ToList();
+            var picked = ItemPickerWindow.ManageClasses(this, _vm.Database, existing);
+            if (picked != null)
             {
-                _vm.AddClassesToSelected(classes);
+                _vm.ReplaceClassesOnSelected(picked);
             }
+        }
+
+        private bool EnsureRuleSelected()
+        {
+            if (_vm.SelectedRule != null)
+            {
+                return true;
+            }
+
+            MessageBox.Show("请先在左侧选择一条规则（或点击「＋ 新增规则」创建草稿）。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+            return false;
         }
 
         private void OnRemoveItemChip(object sender, RoutedEventArgs e)
@@ -193,6 +360,43 @@ namespace Poe2FilterEditor.Views
             {
                 _vm.RemoveClassFromSelected(name);
             }
+        }
+
+        private static bool IsInsideButton(DependencyObject? node)
+        {
+            var current = node;
+            while (current != null)
+            {
+                if (current is ButtonBase)
+                {
+                    return true;
+                }
+
+                current = VisualTreeHelper.GetParent(current);
+            }
+
+            return false;
+        }
+
+        private static T? FindAncestor<T>(DependencyObject node, DependencyObject boundary) where T : DependencyObject
+        {
+            var current = node;
+            while (current != null)
+            {
+                if (current is T match)
+                {
+                    return match;
+                }
+
+                if (ReferenceEquals(current, boundary))
+                {
+                    break;
+                }
+
+                current = VisualTreeHelper.GetParent(current);
+            }
+
+            return null;
         }
 
         // ==================== 颜色 ====================
@@ -232,6 +436,8 @@ namespace Poe2FilterEditor.Views
 
         private void OnClearMinimap(object sender, RoutedEventArgs e) => _vm.SelectedRule?.RemoveAction("MinimapIcon");
 
+        private void OnAppearanceExpanderExpanded(object? sender, RoutedEventArgs e) => _vm.RefreshAppearanceTargets();
+
         // ==================== 音效 ====================
 
         private void OnBrowseSound(object sender, RoutedEventArgs e)
@@ -243,7 +449,7 @@ namespace Poe2FilterEditor.Views
             }
 
             var filterDirectory = _vm.Document.FilePath == null ? null : Path.GetDirectoryName(_vm.Document.FilePath);
-            var picked = SoundService.PickFolder(filterDirectory);
+            var picked = SoundService.PickFile(filterDirectory);
             if (picked == null)
             {
                 return;
@@ -252,7 +458,7 @@ namespace Poe2FilterEditor.Views
             rule.SoundPath = ToFilterRelativePath(picked, filterDirectory);
         }
 
-        private string ToFilterRelativePath(string file, string? filterDirectory)
+        private static string ToFilterRelativePath(string file, string? filterDirectory)
         {
             if (string.IsNullOrEmpty(filterDirectory))
             {
@@ -261,7 +467,7 @@ namespace Poe2FilterEditor.Views
 
             try
             {
-                var relative = Path.GetRelativePath(filterDirectory!, file);
+                var relative = Path.GetRelativePath(filterDirectory, file);
                 if (!relative.StartsWith("..", StringComparison.Ordinal) && !Path.IsPathRooted(relative))
                 {
                     return relative.Replace('\\', '/');
@@ -293,8 +499,20 @@ namespace Poe2FilterEditor.Views
         private void OnPlaySound(object sender, RoutedEventArgs e)
         {
             var rule = _vm.SelectedRule;
-            if (rule == null || string.IsNullOrWhiteSpace(rule.SoundPath))
+            if (rule == null)
             {
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(rule.SoundPath))
+            {
+                MessageBox.Show(
+                    rule.HasBuiltinSound
+                        ? $"这条规则当前使用的是游戏内置提示音（PlayAlertSound，ID {rule.BuiltinSoundId}），本地没有对应的音频文件可直接播放，请放进游戏后试听。\n\n如需在这里试听，请先在上方设置一个自定义音效文件路径。"
+                        : "当前规则尚未设置提示音文件。请先选择自定义音效文件（内置提示音 ID 需在游戏内试听）。",
+                    "试听说明",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
                 return;
             }
 
@@ -303,14 +521,15 @@ namespace Poe2FilterEditor.Views
 
             if (resolved == null || !File.Exists(resolved))
             {
-                MessageBox.Show("本地没有找到这个音效文件，无法试听。", "试听", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show("本地没有找到这个音效文件，无法试听。请检查路径或先在「设置」中指定音效根目录。", "试听", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
             try
             {
+                _mediaPlayer?.Stop();
                 _mediaPlayer?.Close();
-                _mediaPlayer = new MediaPlayer();
+                _mediaPlayer = new MediaPlayer { Volume = ComputePlayerVolume(rule.VolumeText) };
                 _mediaPlayer.Open(new Uri(Path.GetFullPath(resolved)));
                 _mediaPlayer.Play();
             }
@@ -320,31 +539,21 @@ namespace Poe2FilterEditor.Views
             }
         }
 
-        private void OnClearSound(object sender, RoutedEventArgs e)
+        private static double ComputePlayerVolume(string? volumeText)
         {
-            _vm.SelectedRule?.RemoveAction("CustomAlertSound");
-            _vm.SelectedRule?.RemoveAction("CustomAlertSoundOptional");
+            if (!int.TryParse(volumeText, out var v) || v <= 0)
+            {
+                return v == 0 ? 0.0 : 1.0;
+            }
+
+            return Math.Clamp(v / 100.0, 0.0, 1.0);
         }
+
+        private void OnClearCustomSound(object sender, RoutedEventArgs e) => _vm.SelectedRule?.RemoveCustomSound();
+
+        private void OnRemoveAllSounds(object sender, RoutedEventArgs e) => _vm.SelectedRule?.RemoveAllSounds();
 
         // ==================== 其他 ====================
-
-        private void OnToggleShow(object sender, RoutedEventArgs e)
-        {
-            var rule = _vm.SelectedRule;
-            if (rule != null)
-            {
-                rule.SetShow(!rule.IsShow);
-            }
-        }
-
-        private void OnToggleDisable(object sender, RoutedEventArgs e)
-        {
-            var rule = _vm.SelectedRule;
-            if (rule != null)
-            {
-                rule.SetDisabled(!rule.IsDisabled);
-            }
-        }
 
         private void OnOpenSettings(object sender, RoutedEventArgs e)
         {
@@ -362,9 +571,9 @@ namespace Poe2FilterEditor.Views
             _vm.ShowIssues = false;
         }
 
-        private void OnIssueDoubleClick(object sender, MouseButtonEventArgs e)
+        private void OnIssueSelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (sender is ListBox { SelectedItem: ValidationIssue issue })
+            if (IssuesList.SelectedItem is ValidationIssue issue)
             {
                 _vm.SelectIssue(issue);
             }

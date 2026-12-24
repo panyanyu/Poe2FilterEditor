@@ -26,9 +26,10 @@ namespace Poe2FilterEditor.ViewModels
 
         public bool IsUnknown => Entry.IsUnknown;
 
-        public string ToolTipText => string.IsNullOrEmpty(Entry.ClassCn)
+        public string ToolTipText => (string.IsNullOrEmpty(Entry.ClassCn)
             ? $"{Entry.NameCn}（{Entry.NameEn}）"
-            : $"{Entry.NameCn}（{Entry.NameEn}）\n类别：{Entry.ClassCn}（{Entry.ClassEn}）";
+            : $"{Entry.NameCn}（{Entry.NameEn}）\n类别：{Entry.ClassCn}（{Entry.ClassEn}）")
+            + "\n点击标签可批量编辑；点 ✕ 移除这一项。";
 
         public void RefreshDisplay()
         {

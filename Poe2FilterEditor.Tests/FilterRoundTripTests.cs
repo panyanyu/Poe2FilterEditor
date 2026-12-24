@@ -98,16 +98,28 @@ namespace Poe2FilterEditor.Tests
         }
 
         [Fact]
-        public void 归一化可以去掉非标准比较符()
+        public void 写出时始终保留比较符避免改变匹配语义()
         {
             const string text = "Show\n    Class == \"Currency\"\n    BaseType >= \"Divine Orb\"\n";
             var document = FilterParser.Parse(text, null);
 
-            var normalized = FilterWriter.Write(document, normalizeOperators: true);
+            // 即使传入旧的兼容参数 true，也不能删除有语义差异的比较符
+            var written = FilterWriter.Write(document, normalizeOperators: true);
 
-            Assert.DoesNotContain("==", normalized);
-            Assert.DoesNotContain(">=", normalized);
-            Assert.Contains("Class \"Currency\"", normalized);
+            Assert.Contains("==", written);
+            Assert.Contains(">=", written);
+            Assert.False(FilterWriter.NeedsRegenerate(document.Rules.First(), true));
+        }
+
+        [Fact]
+        public void 单等号比较符可解析为精确比较而不污染数值()
+        {
+            const string text = "Show\n    ItemLevel = 80\n";
+            var rule = FilterParser.Parse(text, null).Rules.Single();
+
+            Assert.Equal(CompareOp.Equal, rule.FindCondition("ItemLevel")!.Op);
+            Assert.Equal("80", rule.FindCondition("ItemLevel")!.FirstValue);
+            Assert.Contains("80", rule.FindCondition("ItemLevel")!.Values);
         }
 
         [Fact]

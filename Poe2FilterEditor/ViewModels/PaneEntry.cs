@@ -11,10 +11,13 @@ namespace Poe2FilterEditor.ViewModels
     }
 
     /// <summary>
-    /// 注释块形成的分组标题。
+    /// 注释块形成的分组标题（可折叠，不可被选中为规则）。
     /// </summary>
     public sealed class SectionEntry : PaneEntry
     {
+        private bool _isExpanded = true;
+        private int _ruleCount;
+
         public SectionEntry(string title, int lineNumber)
         {
             Title = title;
@@ -26,5 +29,33 @@ namespace Poe2FilterEditor.ViewModels
         public int LineNumber { get; }
 
         public override bool IsSelectableRule => false;
+
+        public bool IsExpanded
+        {
+            get => _isExpanded;
+            set
+            {
+                if (SetProperty(ref _isExpanded, value))
+                {
+                    RaisePropertyChanged(nameof(CollapseGlyph));
+                }
+            }
+        }
+
+        public string CollapseGlyph => _isExpanded ? "▾" : "▸";
+
+        public int RuleCount
+        {
+            get => _ruleCount;
+            set
+            {
+                if (SetProperty(ref _ruleCount, value))
+                {
+                    RaisePropertyChanged(nameof(CountText));
+                }
+            }
+        }
+
+        public string CountText => $"{RuleCount} 条";
     }
 }

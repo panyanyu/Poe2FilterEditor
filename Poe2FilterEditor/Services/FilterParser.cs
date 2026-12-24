@@ -12,7 +12,7 @@ namespace Poe2FilterEditor.Services
     public static class FilterParser
     {
         private static readonly Regex RuleHeader = new(@"^(Show|Hide)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-        private static readonly string[] Operators = { "==", "!=", ">=", "<=", ">", "<" };
+        private static readonly string[] Operators = { "==", "=", "!=", ">=", "<=", ">", "<" };
 
         /// <summary>规则体内只含空白字符的行用该前缀标记，写回时原样还原为空白行。</summary>
         public const string BlankBodyLinePrefix = "//blank:";

@@ -97,13 +97,19 @@ namespace Poe2FilterEditor.Models
 
             if (list.Count == 0)
             {
-                if (condition != null)
-                {
-                    Conditions.Remove(condition);
-                    MarkModified();
-                }
-
+                RemoveCondition(keyword);
                 return;
+            }
+
+            // 同名条件可能有多行（如多行 BaseType）：合并写入第一条，并移除多余的同名条件，
+            // 避免界面看不到的行残留并继续限制匹配。
+            var firstIndex = condition == null ? -1 : Conditions.IndexOf(condition);
+            for (var i = Conditions.Count - 1; i >= 0; i--)
+            {
+                if (i != firstIndex && Conditions[i].Keyword.Equals(keyword, StringComparison.OrdinalIgnoreCase))
+                {
+                    Conditions.RemoveAt(i);
+                }
             }
 
             condition = GetOrCreateCondition(keyword);

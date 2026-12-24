@@ -3,13 +3,14 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:infra="clr-namespace:Poe2FilterEditor.Infrastructure"
         Title="{Binding Title}"
-        Width="880"
-        Height="620"
-        MinWidth="720"
-        MinHeight="480"
+        Width="900"
+        Height="640"
+        MinWidth="760"
+        MinHeight="500"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False"
-        UseLayoutRounding="True">
+        UseLayoutRounding="True"
+        PreviewKeyDown="OnPickerKeyDown">
 
     <Window.Resources>
         <infra:BoolToVisibilityConverter x:Key="BoolToVis" />
@@ -29,7 +30,7 @@
                     Background="{StaticResource HeroGradientBrush}"
                     BorderBrush="{StaticResource LineBrush}"
                     BorderThickness="0,0,0,1"
-                    Padding="18,14">
+                    Padding="18,13">
                 <StackPanel>
                     <TextBlock Text="{Binding Title}" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource GoldLightBrush}" />
                     <TextBlock Text="{Binding Hint}" Style="{StaticResource FaintText}" Margin="0,5,0,0" TextWrapping="Wrap" />
@@ -44,7 +45,7 @@
                 </Grid.ColumnDefinitions>
 
                 <Border Grid.Column="0"
-                        Width="186"
+                        Width="176"
                         Margin="0,0,12,0"
                         Background="{StaticResource PanelAltBrush}"
                         BorderBrush="{StaticResource LineBrush}"
@@ -57,7 +58,7 @@
                                  SelectedItem="{Binding SelectedClassFilter, Mode=TwoWay}"
                                  Background="Transparent"
                                  BorderThickness="0"
-                                 MaxHeight="420">
+                                 MaxHeight="450">
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
                                     <TextBlock Text="{Binding Display}" Padding="10,7" FontSize="12.5" TextTrimming="CharacterEllipsis" />
@@ -78,11 +79,13 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <Grid Grid.Column="0">
-                            <TextBox Style="{StaticResource SearchBox}"
+                            <TextBox x:Name="PickerSearchBox"
+                                     Style="{StaticResource SearchBox}"
                                      Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged, Delay=120}" />
-                            <TextBlock Text="输入中文名或英文名筛选…"
+                            <TextBlock Text="输入中文名或英文名筛选（回车勾选首条）…"
                                        Foreground="{StaticResource TextFaintBrush}"
                                        FontSize="12"
                                        Margin="11,0,0,0"
@@ -90,8 +93,9 @@
                                        IsHitTestVisible="False"
                                        Visibility="{Binding SearchText, Converter={StaticResource InverseNullToVis}, ConverterParameter=invert}" />
                         </Grid>
-                        <Button Grid.Column="1" Content="全选" Command="{Binding ToggleAllCommand}" Style="{StaticResource BaseButton}" Margin="8,0,0,0" Padding="10,5" MinHeight="30" />
-                        <Button Grid.Column="2" Content="清空" Command="{Binding ClearSelectionCommand}" Style="{StaticResource BaseButton}" Margin="6,0,0,0" Padding="10,5" MinHeight="30" />
+                        <Button Grid.Column="1" Content="全选当前结果" Click="OnSelectAllClick" Style="{StaticResource CompactButton}" Margin="8,0,0,0" ToolTip="只勾选当前筛选出来的结果" />
+                        <Button Grid.Column="2" Content="取消当前" Command="{Binding ClearSelectionCommand}" Style="{StaticResource CompactButton}" Margin="6,0,0,0" ToolTip="只取消当前可见项的勾选，不影响其它搜索里已选的物品" />
+                        <Button Grid.Column="3" Content="清空已选" Command="{Binding ClearAllSelectionCommand}" Style="{StaticResource CompactButton}" Margin="6,0,0,0" ToolTip="清空所有已勾选条目（包括被筛选隐藏的）" />
                     </Grid>
 
                     <Border Grid.Row="1"
@@ -104,10 +108,10 @@
                                  Background="Transparent"
                                  BorderThickness="0"
                                  Padding="4"
-                                 MouseDoubleClick="OnRowDoubleClick">
+                                 PreviewMouseLeftButtonDown="OnRowsPreviewMouseLeftButtonDown">
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
-                                    <Border Padding="8,6" Background="Transparent">
+                                    <Border Padding="8,6" Background="Transparent" Cursor="Hand">
                                         <Grid>
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
@@ -147,36 +151,36 @@
                     Background="{StaticResource PanelBrush}"
                     BorderBrush="{StaticResource LineBrush}"
                     BorderThickness="0,1,0,0"
-                    Padding="16,12">
+                    Padding="16,11">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <StackPanel Grid.Column="0">
-                        <TextBlock Text="映射表里没有的名字可以补录（保存在本机，不修改程序自带的映射）"
-                                   Style="{StaticResource FaintText}"
-                                   Visibility="{Binding ShowCustomEntry, Converter={StaticResource BoolToVis}}" />
-                        <StackPanel Orientation="Horizontal" Margin="0,7,0,0"
-                                    Visibility="{Binding ShowCustomEntry, Converter={StaticResource BoolToVis}}">
-                            <TextBox Width="180" Text="{Binding NewNameEn, UpdateSourceTrigger=PropertyChanged}" ToolTip="英文内部名，例如 Divine Orb" />
-                            <TextBox Width="150" Text="{Binding NewNameCn, UpdateSourceTrigger=PropertyChanged}" Margin="6,0,0,0" ToolTip="国服中文名，例如 神圣石" />
-                            <ComboBox Width="150"
+                    <StackPanel Grid.Column="0" Margin="0,0,14,0">
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,5" Visibility="{Binding ShowCustomEntry, Converter={StaticResource BoolToVis}}">
+                            <TextBox x:Name="NewNameEnBox" Width="155" Text="{Binding NewNameEn, UpdateSourceTrigger=PropertyChanged}" ToolTip="英文内部名，例如 Divine Orb（回车直接补录并勾选）" />
+                            <TextBox x:Name="NewNameCnBox" Width="120" Text="{Binding NewNameCn, UpdateSourceTrigger=PropertyChanged}" Margin="6,0,0,0" ToolTip="国服中文名，例如 神圣石（可留空）" />
+                            <ComboBox Width="135"
                                       ItemsSource="{Binding NewClasses}"
                                       SelectedItem="{Binding NewClass}"
                                       DisplayMemberPath="Display"
                                       Margin="6,0,0,0"
                                       ToolTip="所属类别" />
-                            <Button Content="补录" Command="{Binding AddCustomCommand}" Style="{StaticResource BaseButton}" Margin="6,0,0,0" Padding="12,5" MinHeight="30" />
+                            <Button Content="补录" Command="{Binding AddCustomCommand}" Style="{StaticResource CompactButton}" Margin="6,0,0,0" Padding="12,5" />
                         </StackPanel>
-                        <TextBlock Text="{Binding StatusMessage}" Style="{StaticResource FaintText}" Foreground="{StaticResource SuccessBrush}" Margin="0,6,0,0" />
+                        <TextBlock Text="{Binding SelectedNamesPreview}"
+                                   Style="{StaticResource FaintText}"
+                                   TextTrimming="CharacterEllipsis"
+                                   ToolTip="{Binding SelectedNamesToolTip}" />
+                        <TextBlock Text="{Binding StatusMessage}" Style="{StaticResource FaintText}" Foreground="{StaticResource SuccessBrush}" Margin="0,3,0,0" />
                     </StackPanel>
 
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="{Binding SelectionSummary}" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,14,0" />
                         <Button Content="取消" Click="OnCancel" Style="{StaticResource BaseButton}" Margin="0,0,8,0" Padding="18,7" />
-                        <Button Content="添加" Click="OnConfirm" Style="{StaticResource PrimaryButton}" Padding="22,7" IsDefault="True" />
+                        <Button Content="{Binding ConfirmButtonText}" Click="OnConfirm" Style="{StaticResource PrimaryButton}" Padding="20,7" IsDefault="True" />
                     </StackPanel>
                 </Grid>
             </Border>

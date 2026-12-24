@@ -262,17 +262,54 @@ namespace Poe2FilterEditor.Tests
         }
 
         [Fact]
-        public void 校验服务能发现非法字体大小与非标准比较符()
+        public void 校验服务能发现非法字体大小且不误报标准比较符()
         {
             var database = CreateDatabase();
-            const string text = "Show\n    Class == \"Currency\"\n    SetFontSize 99\n    SetBorderColor 300 0 0 255\n";
+            const string text = "Show\n    Class == \"Currency\"\n    ItemLevel >= 80\n    SetFontSize 99\n    SetBorderColor 300 0 0 255\n";
             var document = FilterParser.Parse(text, null);
 
             var issues = ValidationService.Validate(document, database, null);
 
             Assert.Contains(issues, i => i.Severity == IssueSeverity.Error && i.Message.Contains("字体大小"));
             Assert.Contains(issues, i => i.Severity == IssueSeverity.Error && i.Message.Contains("边框颜色"));
-            Assert.Contains(issues, i => i.Severity == IssueSeverity.Info && i.Message.Contains("=="));
+            Assert.DoesNotContain(issues, i => i.Message.Contains("非标准比较符"));
+        }
+
+        [Fact]
+        public void 旧类别Currency给出拆分提示且未收录基底提示去重()
+        {
+            var database = CreateDatabase();
+            const string text = "Show\n    Class \"Currency\"\n\nShow\n    BaseType == \"Totally Unknown Orb XYZ\"\n\nShow\n    BaseType == \"Totally Unknown Orb XYZ\"\n";
+            var document = FilterParser.Parse(text, null);
+
+            var issues = ValidationService.Validate(document, database, null);
+
+            Assert.Contains(issues, i => i.Severity == IssueSeverity.Warning && i.Message.Contains("Currency") && i.Message.Contains("Stackable Currency"));
+            Assert.Single(issues.Where(i => i.Message.Contains("Totally Unknown Orb XYZ")));
+        }
+
+        [Fact]
+        public void 无条件启用规则给出通配警告而停用草稿不报()
+        {
+            var database = CreateDatabase();
+            const string text = "Show\n    SetFontSize 36\n\n# Show\n#   SetFontSize 36\n";
+            var document = FilterParser.Parse(text, null);
+
+            var issues = ValidationService.Validate(document, database, null);
+
+            Assert.Single(issues.Where(i => i.Message.Contains("没有任何过滤条件")));
+        }
+
+        [Fact]
+        public void 音效音量校验统一为0到300()
+        {
+            var database = CreateDatabase();
+            var document = FilterParser.Parse("Show\n    BaseType == \"Gold\"\n    CustomAlertSound \"a.mp3\" 350\n", null);
+            var issues = ValidationService.Validate(document, database, null);
+            Assert.Contains(issues, i => i.Message.Contains("0-300"));
+
+            var ok = FilterParser.Parse("Show\n    BaseType == \"Gold\"\n    CustomAlertSound \"a.mp3\" 300\n", null);
+            Assert.DoesNotContain(ValidationService.Validate(ok, database, null), i => i.Message.Contains("0-300"));
         }
 
         [Fact]

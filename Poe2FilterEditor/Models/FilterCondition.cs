@@ -59,7 +59,7 @@ namespace Poe2FilterEditor.Models
 
         public static CompareOp ParseOp(string token) => token switch
         {
-            "==" => CompareOp.Equal,
+            "=" or "==" => CompareOp.Equal,
             "!=" => CompareOp.NotEqual,
             ">=" => CompareOp.GreaterOrEqual,
             "<=" => CompareOp.LessOrEqual,

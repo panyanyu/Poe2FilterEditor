@@ -1,5 +1,3 @@
-using System;
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -15,6 +13,13 @@ namespace Poe2FilterEditor.Views
             "#FF0000", "#FF7800", "#FFD700", "#FFFF00", "#7CFF4D", "#00FF7F", "#00E5C0", "#00C8FF",
             "#3B82F6", "#6B4FA0", "#B24BD8", "#FF4FA3", "#FFFFFF", "#E8E2D6", "#9A9086", "#5A5048",
             "#2A241C", "#120F0D", "#C9A227", "#E0B94B", "#8E2C2C", "#B23A3A", "#3E8E63", "#1E3A5F"
+        };
+
+        private static readonly string[] PresetNames =
+        {
+            "纯红", "通货橙", "传奇金", "亮黄", "嫩绿", "翡翠绿", "高价值青", "天空蓝",
+            "深蓝", "深紫", "紫晶", "品红", "纯白", "骨白", "暖灰", "暗灰",
+            "深棕底", "近黑底", "暗金", "亮金", "暗红底", "砖红", "翠绿底", "藏青底"
         };
 
         private bool _syncing;
@@ -35,8 +40,9 @@ namespace Poe2FilterEditor.Views
 
         private void BuildPresets()
         {
-            foreach (var preset in Presets)
+            for (var i = 0; i < Presets.Length; i++)
             {
+                var preset = Presets[i];
                 var color = (Color)ColorConverter.ConvertFromString(preset)!;
                 var button = new Button
                 {
@@ -44,7 +50,7 @@ namespace Poe2FilterEditor.Views
                     Height = 26,
                     Margin = new Thickness(0, 0, 6, 6),
                     Tag = preset,
-                    ToolTip = preset,
+                    ToolTip = $"{PresetNames[i]}  {preset}（保留当前透明度）",
                     Cursor = Cursors.Hand,
                     Style = (Style)FindResource("SwatchButton")
                 };
@@ -52,7 +58,7 @@ namespace Poe2FilterEditor.Views
                 var brush = new SolidColorBrush(color);
                 brush.Freeze();
                 button.Background = brush;
-                button.Click += (_, _) => ApplyColor(FilterColor.FromColor(color), updateHex: true);
+                button.Click += (_, _) => ApplyColor(new FilterColor(color.R, color.G, color.B, (byte)ASlider.Value), true);
                 PresetPanel.Children.Add(button);
             }
         }
@@ -102,6 +108,35 @@ namespace Poe2FilterEditor.Views
             ApplyColor(new FilterColor((byte)RSlider.Value, (byte)GSlider.Value, (byte)BSlider.Value, (byte)ASlider.Value), true);
         }
 
+        private void OnChannelLostFocus(object sender, RoutedEventArgs e) => TryApplyChannels();
+
+        private void OnChannelKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter)
+            {
+                TryApplyChannels();
+                e.Handled = true;
+            }
+        }
+
+        private void TryApplyChannels()
+        {
+            if (_syncing)
+            {
+                return;
+            }
+
+            if (byte.TryParse(RValue.Text, out var r) && byte.TryParse(GValue.Text, out var g)
+                && byte.TryParse(BValue.Text, out var b) && byte.TryParse(AValue.Text, out var a))
+            {
+                ApplyColor(new FilterColor(r, g, b, a), true);
+            }
+            else
+            {
+                ApplyColor(SelectedColor, true);
+            }
+        }
+
         private void OnHexLostFocus(object sender, RoutedEventArgs e) => TryApplyHex();
 
         private void OnHexKeyDown(object sender, KeyEventArgs e)
@@ -127,6 +162,7 @@ namespace Poe2FilterEditor.Views
 
         private void OnConfirm(object sender, RoutedEventArgs e)
         {
+            TryApplyChannels();
             SelectedColor = new FilterColor((byte)RSlider.Value, (byte)GSlider.Value, (byte)BSlider.Value, (byte)ASlider.Value);
             DialogResult = true;
         }

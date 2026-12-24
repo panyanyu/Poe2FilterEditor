@@ -95,10 +95,12 @@ namespace Poe2FilterEditor.ViewModels
         private string _newNameCn = string.Empty;
         private ClassEntry? _newClass;
 
-        public ItemPickerViewModel(ItemDatabase database, PickerMode mode)
+        public ItemPickerViewModel(ItemDatabase database, PickerMode mode,
+            IEnumerable<string>? initialSelectedKeys = null, bool manageExisting = false)
         {
             _database = database;
             Mode = mode;
+            IsManageMode = manageExisting;
 
             foreach (var unique in database.Uniques)
             {
@@ -117,26 +119,51 @@ namespace Poe2FilterEditor.ViewModels
 
             ToggleAllCommand = new RelayCommand(() => SetAll(true));
             ClearSelectionCommand = new RelayCommand(() => SetAll(false));
+            ClearAllSelectionCommand = new RelayCommand(ClearAllSelection);
             AddCustomCommand = new RelayCommand(AddCustom, () => _newNameEn.Trim().Length > 0);
+
+            if (initialSelectedKeys != null)
+            {
+                foreach (var key in initialSelectedKeys.Where(k => !string.IsNullOrWhiteSpace(k)))
+                {
+                    if (_selectedKeys.All(k => !k.Equals(key.Trim(), StringComparison.OrdinalIgnoreCase)))
+                    {
+                        _selectedKeys.Add(key.Trim());
+                    }
+                }
+            }
 
             Refresh();
         }
 
         public PickerMode Mode { get; }
 
-        public string Title => Mode switch
-        {
-            PickerMode.Items => "添加物品",
-            PickerMode.Uniques => "添加传奇物品",
-            _ => "添加物品类别"
-        };
+        public bool IsManageMode { get; }
+
+        public string Title => IsManageMode
+            ? Mode switch
+            {
+                PickerMode.Items => "管理规则物品",
+                PickerMode.Uniques => "管理规则传奇物品",
+                _ => "管理规则类别"
+            }
+            : Mode switch
+            {
+                PickerMode.Items => "添加物品",
+                PickerMode.Uniques => "添加传奇物品",
+                _ => "添加物品类别"
+            };
 
         public string Hint => Mode switch
         {
-            PickerMode.Items => "按中文名或英文名搜索，勾选后点「添加」写入规则（文件内仍保存英文内部名）。",
-            PickerMode.Uniques => "按传奇中文名 / 英文名 / 基底搜索。过滤器只能按「基底 + 传奇稀有度」匹配，同基底的其它传奇也会一起命中。",
-            _ => "按类别中文名搜索，勾选后点「添加」。"
+            PickerMode.Items => IsManageMode
+                ? "已预勾选规则现有的物品（含未收录名称）。单击整行即可勾选/取消，点「确定」后替换这组物品。"
+                : "单击整行即可勾选/取消，切换搜索后已选不会丢，确认后写入规则（文件内保存英文内部名）。",
+            PickerMode.Uniques => "单击整行勾选。过滤器只能按「基底 + 传奇稀有度」匹配，同基底的其它传奇也会一起命中。",
+            _ => IsManageMode ? "单击整行勾选/取消，点「确定」后替换这组类别。" : "按类别中文名搜索，单击行勾选后点「添加」。"
         };
+
+        public string ConfirmButtonText => IsManageMode ? "确定替换" : "添加";
 
         public bool ShowClassFilter => Mode != PickerMode.Classes;
 
@@ -152,6 +179,8 @@ namespace Poe2FilterEditor.ViewModels
         public ICommand ToggleAllCommand { get; }
 
         public ICommand ClearSelectionCommand { get; }
+
+        public ICommand ClearAllSelectionCommand { get; }
 
         public ICommand AddCustomCommand { get; }
 
@@ -183,6 +212,45 @@ namespace Poe2FilterEditor.ViewModels
         public int SelectedCount => _selectedKeys.Count;
 
         public string SelectionSummary => SelectedCount == 0 ? "尚未选择" : $"已选择 {SelectedCount} 项";
+
+        public string SelectedNamesPreview
+        {
+            get
+            {
+                if (_selectedKeys.Count == 0)
+                {
+                    return "提示：切换搜索或类别时，已勾选的条目会继续保留。";
+                }
+
+                var names = _selectedKeys.Take(8).Select(DisplayNameOf);
+                return string.Join("、", names) + (_selectedKeys.Count > 8 ? $" 等 {_selectedKeys.Count} 项" : string.Empty);
+            }
+        }
+
+        public string SelectedNamesToolTip => _selectedKeys.Count == 0
+            ? string.Empty
+            : string.Join("\n", _selectedKeys.Select(DisplayNameOf));
+
+        private string DisplayNameOf(string key)
+        {
+            var row = Rows.FirstOrDefault(r => KeyOf(r).Equals(key, StringComparison.OrdinalIgnoreCase));
+            if (row != null)
+            {
+                return row.Display;
+            }
+
+            if (Mode == PickerMode.Items)
+            {
+                return _database.Lookup(key).NameCn;
+            }
+
+            if (_classesByKey.TryGetValue(key, out var cls))
+            {
+                return cls.Cn;
+            }
+
+            return _uniquesByKey.TryGetValue(key, out var u) ? u.NameCn : key;
+        }
 
         public string NewNameEn
         {
@@ -243,15 +311,27 @@ namespace Poe2FilterEditor.ViewModels
                 {
                     AddRow(new ItemPickRow(entry));
                 }
+
+                // 未收录的已选物品不会出现在内置库里，补到列表顶部让玩家看得见、也能取消勾选
+                var extraUnknown = _selectedKeys
+                    .Where(k => Rows.All(r => !KeyOf(r).Equals(k, StringComparison.OrdinalIgnoreCase)))
+                    .Where(k => string.IsNullOrWhiteSpace(SearchText)
+                                || k.Contains(SearchText.Trim(), StringComparison.OrdinalIgnoreCase))
+                    .Where(k => SelectedClassFilter?.En == null || string.IsNullOrEmpty(_database.Lookup(k).ClassEn))
+                    .ToList();
+                for (var i = extraUnknown.Count - 1; i >= 0; i--)
+                {
+                    AddRow(new ItemPickRow(_database.Lookup(extraUnknown[i])), insertAt: 0);
+                }
             }
 
-            RaisePropertyChanged(nameof(SelectedCount), nameof(SelectionSummary));
+            RaiseSelectionChanged();
         }
 
         private static string KeyOf(ItemPickRow row) =>
             row.Item?.NameEn ?? row.Unique?.NameEn ?? row.Class?.En ?? row.Display;
 
-        private void AddRow(ItemPickRow row)
+        private void AddRow(ItemPickRow row, int insertAt = -1)
         {
             // 用独立的选中集合记录状态，切换搜索/类别时勾选不会丢
             row.IsSelected = _selectedKeys.Contains(KeyOf(row), StringComparer.OrdinalIgnoreCase);
@@ -264,10 +344,17 @@ namespace Poe2FilterEditor.ViewModels
                 }
 
                 SetSelected(KeyOf(row), row.IsSelected);
-                RaisePropertyChanged(nameof(SelectedCount), nameof(SelectionSummary));
+                RaiseSelectionChanged();
             };
 
-            Rows.Add(row);
+            if (insertAt >= 0)
+            {
+                Rows.Insert(insertAt, row);
+            }
+            else
+            {
+                Rows.Add(row);
+            }
         }
 
         private void SetSelected(string key, bool selected)
@@ -287,23 +374,49 @@ namespace Poe2FilterEditor.ViewModels
 
         private void SetAll(bool selected)
         {
-            if (!selected)
-            {
-                _selectedKeys.Clear();
-            }
-
+            // 「全选当前 / 取消当前」只作用于当前筛选可见的 Rows，不动其它搜索里选中的项
             foreach (var row in Rows)
             {
                 row.IsSelected = selected;
             }
 
-            RaisePropertyChanged(nameof(SelectedCount), nameof(SelectionSummary));
+            RaiseSelectionChanged();
+        }
+
+        /// <summary>清空全部已选（包括当前被搜索/类别筛选隐藏起来的已选项）。</summary>
+        public void ClearAllSelection()
+        {
+            foreach (var row in Rows)
+            {
+                row.IsSelected = false;
+            }
+
+            _selectedKeys.Clear();
+            RaiseSelectionChanged();
+        }
+
+        /// <summary>搜索框按回车：勾选/取消当前第一条结果，而不是直接提交整窗。</summary>
+        public bool ToggleFirstVisibleRow()
+        {
+            if (Rows.Count == 0)
+            {
+                return false;
+            }
+
+            Rows[0].IsSelected = !Rows[0].IsSelected;
+            return true;
+        }
+
+        private void RaiseSelectionChanged()
+        {
+            RaisePropertyChanged(nameof(SelectedCount), nameof(SelectionSummary),
+                nameof(SelectedNamesPreview), nameof(SelectedNamesToolTip));
         }
 
         public IReadOnlyList<ItemEntry> PickedItems =>
             Mode != PickerMode.Items
                 ? Array.Empty<ItemEntry>()
-                : _selectedKeys.Select(_database.Lookup).Where(e => !e.IsUnknown).ToList();
+                : _selectedKeys.Select(_database.Lookup).ToList();
 
         public IReadOnlyList<UniqueEntry> PickedUniques =>
             Mode != PickerMode.Uniques
@@ -326,7 +439,7 @@ namespace Poe2FilterEditor.ViewModels
 
             var classEn = NewClass?.En ?? SelectedClassFilter?.En ?? string.Empty;
             _database.AddOrUpdateUserItem(nameEn, string.IsNullOrWhiteSpace(NewNameCn) ? nameEn : NewNameCn.Trim(), classEn);
-            StatusMessage = $"已补录：{nameEn}";
+            StatusMessage = $"已补录并勾选：{nameEn}";
 
             NewNameEn = string.Empty;
             NewNameCn = string.Empty;
@@ -339,12 +452,10 @@ namespace Poe2FilterEditor.ViewModels
             }
             else
             {
-                // 新条目可能不在当前筛选结果里，仍然记录选中
                 SetSelected(nameEn, true);
             }
 
-            RaisePropertyChanged(nameof(SelectedCount), nameof(SelectionSummary));
-
+            RaiseSelectionChanged();
             RaisePropertyChanged(nameof(StatusMessage));
         }
     }

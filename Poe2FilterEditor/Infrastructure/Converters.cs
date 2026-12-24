@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Windows;
 using System.Windows.Data;
 using System.Windows.Media;
@@ -102,9 +104,13 @@ namespace Poe2FilterEditor.Infrastructure
 
         public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
         {
-            if (value is bool b && b && parameter != null && targetType.IsEnum)
+            if (value is bool b && b && parameter != null)
             {
-                return Enum.Parse(targetType, parameter.ToString()!, true);
+                if (targetType.IsEnum)
+                {
+                    return Enum.Parse(targetType, parameter.ToString()!, true);
+                }
+
             }
 
             return Binding.DoNothing;
@@ -141,5 +147,65 @@ namespace Poe2FilterEditor.Infrastructure
         {
             throw new NotSupportedException();
         }
+    }
+
+    /// <summary>十六进制颜色字符串（如 #E53935）→ 画刷（用于下拉色点）。</summary>
+    public sealed class HexToBrushConverter : IValueConverter
+    {
+        public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+        {
+            if (value is string hex && !string.IsNullOrWhiteSpace(hex))
+            {
+                try
+                {
+                    var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex)!);
+                    brush.Freeze();
+                    return brush;
+                }
+                catch
+                {
+                    // 落到默认透明
+                }
+            }
+
+            return Brushes.Transparent;
+        }
+
+        public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+            throw new NotSupportedException();
+    }
+
+    /// <summary>MinimapIcon 形状英文名 → 矢量图形（用于图标下拉和常驻预览）。</summary>
+    public sealed class MinimapShapeConverter : IValueConverter
+    {
+        private static readonly Dictionary<string, Geometry> Shapes = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Circle"] = Geometry.Parse("M 10 1.5 A 8.5 8.5 0 1 0 10 18.5 A 8.5 8.5 0 1 0 10 1.5 Z"),
+            ["Diamond"] = Geometry.Parse("M 10 1 L 19 10 L 10 19 L 1 10 Z"),
+            ["Hexagon"] = Geometry.Parse("M 10 1 L 18 5.5 L 18 14.5 L 10 19 L 2 14.5 L 2 5.5 Z"),
+            ["Square"] = Geometry.Parse("M 2.5 2.5 L 17.5 2.5 L 17.5 17.5 L 2.5 17.5 Z"),
+            ["Star"] = Geometry.Parse("M 10 1 L 12.6 7 L 19 7.5 L 14.2 12 L 15.8 18.5 L 10 15 L 4.2 18.5 L 5.8 12 L 1 7.5 L 7.4 7 Z"),
+            ["Triangle"] = Geometry.Parse("M 10 2 L 19 18 L 1 18 Z"),
+            ["Cross"] = Geometry.Parse("M 7 1 L 13 1 L 13 7 L 19 7 L 19 13 L 13 13 L 13 19 L 7 19 L 7 13 L 1 13 L 1 7 L 7 7 Z"),
+            ["Moon"] = Geometry.Parse("M 14.5 1.8 A 8.5 8.5 0 1 0 18.2 15.5 A 6.8 6.8 0 1 1 14.5 1.8 Z"),
+            ["Pentagon"] = Geometry.Parse("M 10 1 L 19 7.5 L 15.5 18 L 4.5 18 L 1 7.5 Z")
+        };
+
+        static MinimapShapeConverter()
+        {
+            foreach (var key in Shapes.Keys.ToList())
+            {
+                Shapes[key].Freeze();
+            }
+        }
+
+        public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+        {
+            var key = value as string ?? string.Empty;
+            return Shapes.TryGetValue(key, out var geometry) ? geometry : Shapes["Circle"];
+        }
+
+        public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+            throw new NotSupportedException();
     }
 }

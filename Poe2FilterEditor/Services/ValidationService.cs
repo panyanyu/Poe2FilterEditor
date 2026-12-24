@@ -31,7 +31,20 @@ namespace Poe2FilterEditor.Services
                 }
             }
 
-            return issues
+            // 未收录基底提示按英文名去重：同一条目可能在不同层级规则中出现几十次，不必刷几十条相同提示。
+            var deduped = new List<ValidationIssue>(issues.Count);
+            var seenUnknownBases = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var issue in issues)
+            {
+                if (issue.Message.StartsWith("物品名「", StringComparison.Ordinal) && !seenUnknownBases.Add(issue.Message))
+                {
+                    continue;
+                }
+
+                deduped.Add(issue);
+            }
+
+            return deduped
                 .OrderBy(i => i.Severity == IssueSeverity.Error ? 0 : i.Severity == IssueSeverity.Warning ? 1 : 2)
                 .ThenBy(i => i.LineNumber)
                 .ToList();
@@ -40,10 +53,10 @@ namespace Poe2FilterEditor.Services
         private static void ValidateRule(FilterRule rule, FilterDocument document, ItemDatabase database,
             string? soundRoot, List<ValidationIssue> issues)
         {
-            var conditionCount = rule.Conditions.Count(c => c.Keyword is not ("Class" or "BaseType") || c.Values.Count > 0);
-            if (conditionCount == 0 && rule.Conditions.Count == 0 && rule.Actions.Count == 0)
+            if (rule.Conditions.Count == 0 && !rule.IsDisabled)
             {
-                issues.Add(new ValidationIssue(IssueSeverity.Warning, "规则没有任何条件与动作，将被客户端忽略。", rule));
+                issues.Add(new ValidationIssue(IssueSeverity.Warning,
+                    "规则没有任何过滤条件，会命中所有掉落（通配规则），可能截胡下方其它规则的颜色/音效。若非刻意请补充条件或设为停用。", rule));
             }
 
             // 同一关键字 + 同一比较符重复出现时才提示（ItemLevel >= 50 / ItemLevel < 60 这类区间写法是合法的）
@@ -66,11 +79,7 @@ namespace Poe2FilterEditor.Services
                     issues.Add(new ValidationIssue(IssueSeverity.Warning, $"未识别的条件「{condition.Keyword}」，将原样保留。", rule));
                 }
 
-                if (condition.Op != CompareOp.Implicit)
-                {
-                    issues.Add(new ValidationIssue(IssueSeverity.Info,
-                        $"条件「{FilterCatalog.ChineseOfCondition(condition.Keyword)}」使用了非标准比较符 {condition.OpSymbol}，建议改为隐式写法。", rule));
-                }
+                // == / >= 等比较符均为官方标准语法（== 为精确匹配，与隐式子串匹配不同），不做误报。
 
                 switch (condition.Keyword.ToUpperInvariant())
                 {
@@ -234,9 +243,9 @@ namespace Poe2FilterEditor.Services
                         continue;
                     }
 
-                    if (action.Args.Count > 1 && (!int.TryParse(action.Args[1], out var volume) || volume < 0 || volume > 400))
+                    if (action.Args.Count > 1 && (!int.TryParse(action.Args[1], out var volume) || volume < 0 || volume > 300))
                     {
-                        issues.Add(new ValidationIssue(IssueSeverity.Warning, "音效音量建议在 0-300 之间。", rule));
+                        issues.Add(new ValidationIssue(IssueSeverity.Warning, "音效音量需在 0-300 之间。", rule));
                     }
 
                     if (!SoundService.HasKnownExtension(action.Args[0]))
@@ -247,7 +256,19 @@ namespace Poe2FilterEditor.Services
                     if (!SoundService.Exists(action.Args[0], document.FilePath, soundRoot))
                     {
                         issues.Add(new ValidationIssue(IssueSeverity.Info,
-                            $"音效文件「{action.Args[0]}」在本地未找到，游戏内可能无法播放。", rule));
+                            $"音效文件「{action.Args[0]}」在本地未找到（若音频在游戏目录内仍可用，请确认随过滤器一起分发/放置）。", rule));
+                    }
+                }
+                else if (action.Keyword.Equals("PlayAlertSound", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!int.TryParse(action.ArgAt(0), out var soundId) || soundId <= 0)
+                    {
+                        issues.Add(new ValidationIssue(IssueSeverity.Warning, "内置提示音 PlayAlertSound 需要一个正整数音效 ID（如 1~16）。", rule));
+                    }
+
+                    if (action.Args.Count > 1 && (!int.TryParse(action.ArgAt(1), out var bVolume) || bVolume < 0 || bVolume > 300))
+                    {
+                        issues.Add(new ValidationIssue(IssueSeverity.Warning, "内置提示音音量需在 0-300 之间。", rule));
                     }
                 }
             }

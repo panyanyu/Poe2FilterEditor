@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace Poe2FilterEditor.Models
 {
     /// <summary>
@@ -15,8 +17,14 @@ namespace Poe2FilterEditor.Models
         /// <summary>界面是否显示国服中文名。</summary>
         public bool ShowChineseNames { get; set; } = true;
 
-        /// <summary>保存时把 == / &gt;= 等非标准写法归一化为隐式写法。</summary>
+        /// <summary>已废弃：== / &gt;= 与隐式写法语义不同，不再在保存时删除比较符。仅为兼容旧设置文件保留字段。</summary>
         public bool NormalizeOperatorsOnSave { get; set; }
+
+        /// <summary>导出到游戏时的目标目录（留空则自动探测 Documents 下的 POE2 目录）。</summary>
+        public string? GameFilterDirectory { get; set; }
+
+        /// <summary>左栏被折叠分组标识（注释行号），重启后保持折叠状态。</summary>
+        public List<int> CollapsedSectionLines { get; set; } = new();
 
         public double WindowWidth { get; set; } = 1440;
 

@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using Poe2FilterEditor.Infrastructure;
 using Poe2FilterEditor.Models;
@@ -14,16 +13,19 @@ namespace Poe2FilterEditor.ViewModels
         private string _valueText = string.Empty;
         private bool _hasError;
 
-        public NumericConditionViewModel(RuleViewModel owner, string keyword, string chineseName)
+        public NumericConditionViewModel(RuleViewModel owner, string keyword, string chineseName, string description = "")
         {
             _owner = owner;
             Keyword = keyword;
             ChineseName = chineseName;
+            Description = description;
         }
 
         public string Keyword { get; }
 
         public string ChineseName { get; }
+
+        public string Description { get; }
 
         public bool IsEnabled
         {
@@ -56,7 +58,8 @@ namespace Poe2FilterEditor.ViewModels
             {
                 if (SetProperty(ref _valueText, value))
                 {
-                    _owner.ApplyNumeric(this);
+                    // 连续打字合并为一次撤销记录
+                    _owner.ApplyNumeric(this, isTyping: true);
                 }
             }
         }
@@ -77,16 +80,19 @@ namespace Poe2FilterEditor.ViewModels
         private readonly RuleViewModel _owner;
         private string _value = string.Empty;
 
-        public BooleanConditionViewModel(RuleViewModel owner, string keyword, string chineseName)
+        public BooleanConditionViewModel(RuleViewModel owner, string keyword, string chineseName, string description = "")
         {
             _owner = owner;
             Keyword = keyword;
             ChineseName = chineseName;
+            Description = description;
         }
 
         public string Keyword { get; }
 
         public string ChineseName { get; }
+
+        public string Description { get; }
 
         public string Value
         {

@@ -2,8 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
-using System.Windows.Input;
-using System.Windows.Media;
 using Poe2FilterEditor.Infrastructure;
 using Poe2FilterEditor.Models;
 using Poe2FilterEditor.Services;
@@ -17,7 +15,8 @@ namespace Poe2FilterEditor.ViewModels
     {
         private static readonly string[] NumericKeywords =
         {
-            "ItemLevel", "DropLevel", "AreaLevel", "GemLevel", "StackSize", "Quality", "WaystoneTier", "LinkedSockets", "Height", "Width"
+            "ItemLevel", "DropLevel", "AreaLevel", "GemLevel", "StackSize", "Quality",
+            "WaystoneTier", "LinkedSockets", "Height", "Width", "UnidentifiedItemTier"
         };
 
         private static readonly string[] BooleanKeywords =
@@ -32,12 +31,15 @@ namespace Poe2FilterEditor.ViewModels
 
         private readonly ItemDatabase _database;
         private bool _updating;
+        private bool _preferredBaseTypeExact = true;
 
         public RuleViewModel(FilterRule model, ItemDatabase database, bool showChinese)
         {
             Model = model;
             _database = database;
             ShowChinese = showChinese;
+            _preferredBaseTypeExact = Model.FindConditions("BaseType").FirstOrDefault() is not { } firstBase
+                                      || firstBase.Op == CompareOp.Equal;
 
             // 初始化子视图模型时不要触发写回
             _updating = true;
@@ -68,12 +70,12 @@ namespace Poe2FilterEditor.ViewModels
 
         public event EventHandler? Changed;
 
-        /// <summary>编辑前触发，用于压入撤销栈。</summary>
-        public Action? BeforeEdit { get; set; }
+        /// <summary>编辑前触发，用于压入撤销栈；参数表示是否合并连续输入（如打字）。</summary>
+        public Action<bool>? BeforeEdit { get; set; }
 
         public bool ShowChinese { get; private set; }
 
-        /// <summary>是否把非标准比较符归一化后再显示 RuleText（与预览/保存设置保持一致）。</summary>
+        /// <summary>兼容旧绑定保留；比较符有实际语义差异，写回时始终保留，不再删除。</summary>
         public bool NormalizeOperators { get; set; }
 
         /// <summary>当前过滤器文件路径，用于解析音效相对路径。</summary>
@@ -83,6 +85,9 @@ namespace Poe2FilterEditor.ViewModels
         public string? SoundRootDirectory { get; private set; }
 
         public string Title { get; set; } = string.Empty;
+
+        /// <summary>所属分组标题（仅用于搜索匹配与提示，不写入文件）。</summary>
+        public string SectionTitle { get; set; } = string.Empty;
 
         public void SetFilePath(string? path)
         {
@@ -110,16 +115,38 @@ namespace Poe2FilterEditor.ViewModels
 
         public bool IsDisabled => Model.IsDisabled;
 
-        public string BadgeText => Model.IsShow ? "SHOW" : "HIDE";
+        public string BadgeText => Model.IsDisabled ? "已停用" : Model.IsShow ? "显示" : "隐藏";
 
-        public string BadgeColor => Model.IsShow ? "#3E8E63" : "#B23A3A";
+        public string BadgeColor => Model.IsDisabled ? "#6B6156" : Model.IsShow ? "#3E8E63" : "#B23A3A";
 
-        public string StatusText => Model.IsDisabled ? "已停用" : Model.IsShow ? "显示" : "隐藏";
+        public string StatusText => Model.IsDisabled ? "已停用（注释，不参与匹配）" : Model.IsShow ? "游戏内显示（Show）" : "游戏内隐藏（Hide）";
 
-        /// <summary>绑定用：是否显示（Show）。</summary>
+        /// <summary>三态选择：Show（显示）/ Hide（隐藏）/ Disabled（注释停用）。</summary>
+        public string MatchMode
+        {
+            get => Model.IsDisabled ? "Disabled" : Model.IsShow ? "Show" : "Hide";
+            set
+            {
+                var targetShow = value != "Hide";
+                var targetDisabled = value == "Disabled";
+                if (Model.IsDisabled == targetDisabled && Model.IsShow == targetShow)
+                {
+                    return;
+                }
+
+                BeforeEdit?.Invoke(false);
+                Model.IsDisabled = targetDisabled;
+                Model.IsShow = targetShow;
+                Model.MarkModified();
+                NotifyRuleStateChanged();
+                OnChanged();
+            }
+        }
+
+        /// <summary>绑定用：是否显示（Show 且未停用）。</summary>
         public bool ShowEnabled
         {
-            get => Model.IsShow;
+            get => Model.IsShow && !Model.IsDisabled;
             set => SetShow(value);
         }
 
@@ -140,11 +167,15 @@ namespace Poe2FilterEditor.ViewModels
 
         public ObservableCollection<string> OtherConditions { get; } = new();
 
+        public ObservableCollection<string> OtherActions { get; } = new();
+
         public bool HasItemChips => ItemChips.Count > 0;
 
         public bool HasClassChips => ClassChips.Count > 0;
 
         public bool HasOtherConditions => OtherConditions.Count > 0;
+
+        public bool HasOtherActions => OtherActions.Count > 0;
 
         /// <summary>列表里的主标题：优先显示物品中文名。</summary>
         public string Headline
@@ -160,14 +191,16 @@ namespace Poe2FilterEditor.ViewModels
                 if (ClassChips.Count > 0)
                 {
                     var names = string.Join("、", ClassChips.Take(2).Select(c => c.Display));
-                    return ClassChips.Count > 2 ? $"{names} 等" : names;
+                    return ClassChips.Count > 2 ? $"{names} 等 {ClassChips.Count} 类" : names;
                 }
 
-                return string.IsNullOrWhiteSpace(Title) ? (Model.IsShow ? "未命名规则" : "隐藏规则") : Title!;
+                return !string.IsNullOrWhiteSpace(Title)
+                    ? Title
+                    : Model.IsShow ? "未命名规则" : "隐藏规则";
             }
         }
 
-        /// <summary>列表里的副标题：类别 + 稀有度 + 条件数。</summary>
+        /// <summary>列表里的副标题：类别 + 稀有度 + 关键数值/状态条件（避免同组规则长得一模一样）。</summary>
         public string Subline
         {
             get
@@ -175,7 +208,7 @@ namespace Poe2FilterEditor.ViewModels
                 var parts = new List<string>();
                 if (ItemChips.Count > 0 && ClassChips.Count > 0)
                 {
-                    parts.Add(ClassChips[0].Display);
+                    parts.Add(ClassChips.Count > 1 ? $"{ClassChips[0].Display} 等类" : ClassChips[0].Display);
                 }
 
                 var rarity = Model.FindCondition("Rarity")?.FirstValue;
@@ -184,7 +217,20 @@ namespace Poe2FilterEditor.ViewModels
                     parts.Add(FilterCatalog.RarityToChinese(rarity!));
                 }
 
-                var extra = Model.Conditions.Count(c => !ManagedKeywords.Contains(c.Keyword) && !NumericKeywords.Contains(c.Keyword, StringComparer.OrdinalIgnoreCase));
+                foreach (var n in Numerics.Where(n => n.IsEnabled && !n.HasError))
+                {
+                    var op = n.Operator == "==" ? "=" : n.Operator;
+                    parts.Add($"{ShortNumericName(n.Keyword)}{op}{n.ValueText}");
+                }
+
+                foreach (var b in Booleans.Where(b => b.Value.Length > 0))
+                {
+                    parts.Add(ShortBooleanText(b.Keyword, b.Value));
+                }
+
+                var extra = Model.Conditions.Count(c => !ManagedKeywords.Contains(c.Keyword)
+                    && !NumericKeywords.Contains(c.Keyword, StringComparer.OrdinalIgnoreCase)
+                    && !BooleanKeywords.Contains(c.Keyword, StringComparer.OrdinalIgnoreCase));
                 if (extra > 0)
                 {
                     parts.Add($"{extra} 项额外条件");
@@ -199,19 +245,70 @@ namespace Poe2FilterEditor.ViewModels
             }
         }
 
+        public string CardToolTip
+        {
+            get
+            {
+                var lines = new List<string> { Headline };
+                if (!string.IsNullOrWhiteSpace(Title) && Title != Headline)
+                {
+                    lines.Add($"注释：{Title}");
+                }
+
+                lines.Add(Subline);
+                if (!string.IsNullOrWhiteSpace(SectionTitle))
+                {
+                    lines.Add($"分组：{SectionTitle}");
+                }
+
+                lines.Add("右键可调整顺序 / 复制 / 启停 / 删除");
+                return string.Join("\n", lines);
+            }
+        }
+
+        private static string ShortNumericName(string keyword) => keyword switch
+        {
+            "ItemLevel" => "物等",
+            "DropLevel" => "掉落级",
+            "AreaLevel" => "区域",
+            "GemLevel" => "宝石级",
+            "StackSize" => "堆叠",
+            "Quality" => "品质",
+            "WaystoneTier" => "引路石",
+            "LinkedSockets" => "连孔",
+            "Height" => "高",
+            "Width" => "宽",
+            "UnidentifiedItemTier" => "未鉴定阶",
+            _ => FilterCatalog.ChineseOfCondition(keyword)
+        };
+
+        private static string ShortBooleanText(string keyword, string value)
+        {
+            var isTrue = value.Equals("True", StringComparison.OrdinalIgnoreCase);
+            return keyword switch
+            {
+                "Corrupted" => isTrue ? "已腐化" : "未腐化",
+                "Identified" => isTrue ? "已鉴定" : "未鉴定",
+                "Mirrored" => isTrue ? "已镜像" : "未镜像",
+                "AnyEnchantment" => isTrue ? "有附魔" : "无附魔",
+                _ => FilterCatalog.ChineseOfCondition(keyword) + (isTrue ? "是" : "否")
+            };
+        }
+
         // ==================== 基础 ====================
 
         public void SetShow(bool isShow)
         {
-            if (Model.IsShow == isShow)
+            if (Model.IsShow == isShow && !Model.IsDisabled)
             {
                 return;
             }
 
-            BeforeEdit?.Invoke();
+            BeforeEdit?.Invoke(false);
+            Model.IsDisabled = false;
             Model.IsShow = isShow;
             Model.MarkModified();
-            RaisePropertyChanged(nameof(IsShow), nameof(ShowEnabled), nameof(BadgeText), nameof(BadgeColor), nameof(StatusText), nameof(Headline));
+            NotifyRuleStateChanged();
             OnChanged();
         }
 
@@ -222,11 +319,56 @@ namespace Poe2FilterEditor.ViewModels
                 return;
             }
 
-            BeforeEdit?.Invoke();
+            BeforeEdit?.Invoke(false);
             Model.IsDisabled = disabled;
             Model.MarkModified();
-            RaisePropertyChanged(nameof(IsDisabled), nameof(DisabledEnabled), nameof(StatusText));
+            NotifyRuleStateChanged();
             OnChanged();
+        }
+
+        /// <summary>供单选按钮直接绑定的布尔属性（避免 RadioButton IsChecked 的 bool? 转换问题）。</summary>
+        public bool IsModeShow
+        {
+            get => MatchMode == "Show";
+            set
+            {
+                if (value)
+                {
+                    MatchMode = "Show";
+                }
+            }
+        }
+
+        public bool IsModeHide
+        {
+            get => MatchMode == "Hide";
+            set
+            {
+                if (value)
+                {
+                    MatchMode = "Hide";
+                }
+            }
+        }
+
+        public bool IsModeDisabled
+        {
+            get => MatchMode == "Disabled";
+            set
+            {
+                if (value)
+                {
+                    MatchMode = "Disabled";
+                }
+            }
+        }
+
+        private void NotifyRuleStateChanged()
+        {
+            RaisePropertyChanged(nameof(IsShow), nameof(IsDisabled), nameof(ShowEnabled), nameof(DisabledEnabled),
+                nameof(MatchMode), nameof(IsModeShow), nameof(IsModeHide), nameof(IsModeDisabled),
+                nameof(BadgeText), nameof(BadgeColor), nameof(StatusText),
+                nameof(Subline), nameof(Headline), nameof(CardToolTip));
         }
 
         // ==================== 稀有度 ====================
@@ -241,9 +383,10 @@ namespace Poe2FilterEditor.ViewModels
                     return;
                 }
 
-                BeforeEdit?.Invoke();
+                BeforeEdit?.Invoke(false);
                 Model.SetConditionValue("Rarity", value);
-                RaisePropertyChanged(nameof(RarityValue), nameof(Subline), nameof(UniqueHitSummary), nameof(HasUniqueHits));
+                RaisePropertyChanged(nameof(RarityValue), nameof(Subline), nameof(UniqueHitSummary),
+                    nameof(HasUniqueHits), nameof(CardToolTip));
                 OnChanged();
             }
         }
@@ -252,76 +395,158 @@ namespace Poe2FilterEditor.ViewModels
 
         // ==================== 物品 / 类别 ====================
 
-        public void AddItems(IEnumerable<ItemEntry> entries)
+        /// <summary>BaseType 是否精确匹配（==）；默认 true，避免新加基底意外做子串包含匹配。</summary>
+        public bool BaseTypeExact
         {
-            var values = Model.FindCondition("BaseType")?.Values.ToList() ?? new List<string>();
+            get => _preferredBaseTypeExact;
+            set
+            {
+                if (_preferredBaseTypeExact == value)
+                {
+                    return;
+                }
+
+                BeforeEdit?.Invoke(false);
+                _preferredBaseTypeExact = value;
+                foreach (var c in Model.FindConditions("BaseType"))
+                {
+                    c.Op = value ? CompareOp.Equal : CompareOp.Implicit;
+                }
+
+                if (Model.FindConditions("BaseType").Any())
+                {
+                    Model.MarkModified();
+                }
+
+                RaisePropertyChanged(nameof(BaseTypeExact), nameof(BaseTypeMatchHint), nameof(Subline), nameof(CardToolTip));
+                OnChanged();
+            }
+        }
+
+        public string BaseTypeMatchHint => _preferredBaseTypeExact
+            ? "精确匹配 ==：只命中完整名称一致的基底（推荐，避免误匹配）"
+            : "包含匹配（无 ==）：基底名只要包含该字符串就会命中";
+
+        private List<string> GetAllConditionValues(string keyword) =>
+            Model.FindConditions(keyword)
+                .SelectMany(c => c.Values)
+                .Where(v => !string.IsNullOrWhiteSpace(v))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+        public int AddItems(IEnumerable<ItemEntry> entries)
+        {
+            var values = GetAllConditionValues("BaseType");
             var before = values.Count;
             foreach (var entry in entries)
             {
-                if (values.All(v => !v.Equals(entry.NameEn, StringComparison.OrdinalIgnoreCase)))
+                if (!string.IsNullOrWhiteSpace(entry.NameEn)
+                    && values.All(v => !v.Equals(entry.NameEn, StringComparison.OrdinalIgnoreCase)))
                 {
                     values.Add(entry.NameEn);
                 }
             }
 
-            if (values.Count == before)
+            var added = values.Count - before;
+            if (added == 0)
             {
-                return;
+                return 0;
             }
 
-            BeforeEdit?.Invoke();
+            BeforeEdit?.Invoke(false);
             Model.SetConditionValues("BaseType", values);
+            if (Model.FindCondition("BaseType") is { } cond)
+            {
+                cond.Op = _preferredBaseTypeExact ? CompareOp.Equal : CompareOp.Implicit;
+            }
+
+            Model.MarkModified();
+            RebuildChips();
+            OnChanged();
+            return added;
+        }
+
+        /// <summary>物品选择器「管理已选」后整组替换 BaseType 值。</summary>
+        public void ReplaceItems(IEnumerable<string> itemNamesEn)
+        {
+            var values = itemNamesEn.Where(v => !string.IsNullOrWhiteSpace(v))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            BeforeEdit?.Invoke(false);
+            Model.SetConditionValues("BaseType", values);
+            if (Model.FindCondition("BaseType") is { } cond)
+            {
+                cond.Op = _preferredBaseTypeExact ? CompareOp.Equal : CompareOp.Implicit;
+            }
+
+            Model.MarkModified();
             RebuildChips();
             OnChanged();
         }
 
         public void RemoveItem(string nameEn)
         {
-            var values = Model.FindCondition("BaseType")?.Values.Where(v => !v.Equals(nameEn, StringComparison.OrdinalIgnoreCase)).ToList();
-            if (values == null)
+            var all = GetAllConditionValues("BaseType");
+            var values = all.Where(v => !v.Equals(nameEn, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (values.Count == all.Count)
             {
                 return;
             }
 
-            BeforeEdit?.Invoke();
+            BeforeEdit?.Invoke(false);
             Model.SetConditionValues("BaseType", values);
+            Model.MarkModified();
             RebuildChips();
             OnChanged();
         }
 
-        public void AddClasses(IEnumerable<string> classNames)
+        public int AddClasses(IEnumerable<string> classNames)
         {
-            var values = Model.FindCondition("Class")?.Values.ToList() ?? new List<string>();
+            var values = GetAllConditionValues("Class");
             var before = values.Count;
             foreach (var name in classNames)
             {
-                if (values.All(v => !v.Equals(name, StringComparison.OrdinalIgnoreCase)))
+                if (!string.IsNullOrWhiteSpace(name)
+                    && values.All(v => !v.Equals(name, StringComparison.OrdinalIgnoreCase)))
                 {
                     values.Add(name);
                 }
             }
 
-            if (values.Count == before)
+            var added = values.Count - before;
+            if (added == 0)
             {
-                return;
+                return 0;
             }
 
-            BeforeEdit?.Invoke();
+            BeforeEdit?.Invoke(false);
             Model.SetConditionValues("Class", values);
+            Model.MarkModified();
+            RebuildChips();
+            OnChanged();
+            return added;
+        }
+
+        public void ReplaceClasses(IEnumerable<string> classNames)
+        {
+            BeforeEdit?.Invoke(false);
+            Model.SetConditionValues("Class", classNames);
+            Model.MarkModified();
             RebuildChips();
             OnChanged();
         }
 
         public void RemoveClass(string nameEn)
         {
-            var values = Model.FindCondition("Class")?.Values.Where(v => !v.Equals(nameEn, StringComparison.OrdinalIgnoreCase)).ToList();
-            if (values == null)
+            var all = GetAllConditionValues("Class");
+            var values = all.Where(v => !v.Equals(nameEn, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (values.Count == all.Count)
             {
                 return;
             }
 
-            BeforeEdit?.Invoke();
+            BeforeEdit?.Invoke(false);
             Model.SetConditionValues("Class", values);
+            Model.MarkModified();
             RebuildChips();
             OnChanged();
         }
@@ -347,7 +572,7 @@ namespace Poe2FilterEditor.ViewModels
                 return;
             }
 
-            var values = Model.FindCondition("BaseType")?.Values.ToList() ?? new List<string>();
+            var values = GetAllConditionValues("BaseType");
             var addedBase = false;
             foreach (var baseName in bases)
             {
@@ -364,16 +589,20 @@ namespace Poe2FilterEditor.ViewModels
                 return;
             }
 
-            BeforeEdit?.Invoke();
+            BeforeEdit?.Invoke(false);
             Model.SetConditionValue("Rarity", "Unique");
             if (addedBase)
             {
                 Model.SetConditionValues("BaseType", values);
+                if (Model.FindCondition("BaseType") is { } cond)
+                {
+                    cond.Op = _preferredBaseTypeExact ? CompareOp.Equal : CompareOp.Implicit;
+                }
             }
 
             RebuildChips();
             RaisePropertyChanged(nameof(RarityValue), nameof(Subline), nameof(Headline),
-                nameof(UniqueHitSummary), nameof(HasUniqueHits));
+                nameof(UniqueHitSummary), nameof(HasUniqueHits), nameof(CardToolTip));
             OnChanged();
         }
 
@@ -387,10 +616,8 @@ namespace Poe2FilterEditor.ViewModels
                     return Array.Empty<UniqueEntry>();
                 }
 
-                var bases = Model.FindCondition("BaseType")?.Values;
-                return bases == null || bases.Count == 0
-                    ? Array.Empty<UniqueEntry>()
-                    : _database.UniquesForBases(bases);
+                var bases = GetAllConditionValues("BaseType");
+                return bases.Count == 0 ? Array.Empty<UniqueEntry>() : _database.UniquesForBases(bases);
             }
         }
 
@@ -415,21 +642,28 @@ namespace Poe2FilterEditor.ViewModels
         private void RebuildChips()
         {
             ItemChips.Clear();
-            foreach (var value in Model.FindCondition("BaseType")?.Values ?? Enumerable.Empty<string>())
+            foreach (var value in GetAllConditionValues("BaseType"))
             {
                 ItemChips.Add(new ItemChipViewModel(_database.Lookup(value), ShowChinese));
             }
 
             ClassChips.Clear();
-            foreach (var value in Model.FindCondition("Class")?.Values ?? Enumerable.Empty<string>())
+            foreach (var value in GetAllConditionValues("Class"))
             {
                 var entry = new ItemEntry(value, _database.ChineseClassName(value), value, _database.ChineseClassName(value));
                 ClassChips.Add(new ItemChipViewModel(entry, ShowChinese));
             }
 
             RaisePropertyChanged(nameof(HasItemChips), nameof(HasClassChips), nameof(Headline), nameof(Subline),
-                nameof(UniqueHitSummary), nameof(HasUniqueHits));
+                nameof(CardToolTip), nameof(UniqueHitSummary), nameof(HasUniqueHits));
+            NotifyPreviewChanged();
         }
+
+        private static readonly HashSet<string> UiManagedActionKeywords = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "SetBorderColor", "SetBackgroundColor", "SetTextColor", "SetFontSize", "PlayEffect", "MinimapIcon",
+            "CustomAlertSound", "CustomAlertSoundOptional", "PlayAlertSound", "DisableDropSound"
+        };
 
         private void RebuildOtherConditions()
         {
@@ -444,15 +678,109 @@ namespace Poe2FilterEditor.ViewModels
                 }
 
                 var op = condition.Op == CompareOp.Implicit ? string.Empty : condition.OpSymbol + " ";
-                OtherConditions.Add($"{FilterCatalog.ChineseOfCondition(condition.Keyword)}：{op}{string.Join("、", condition.Values)}");
+                var values = string.Join("、", condition.Values.Select(v =>
+                    v.Equals("True", StringComparison.OrdinalIgnoreCase) ? "是" :
+                    v.Equals("False", StringComparison.OrdinalIgnoreCase) ? "否" : v));
+                OtherConditions.Add($"{FilterCatalog.ChineseOfCondition(condition.Keyword)}：{op}{values}");
             }
 
             foreach (var extra in Model.ExtraLines)
             {
+                if (extra.StartsWith(FilterParser.BlankBodyLinePrefix, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
                 OtherConditions.Add("原始行：" + extra.Trim());
             }
 
-            RaisePropertyChanged(nameof(HasOtherConditions));
+            OtherActions.Clear();
+            foreach (var action in Model.Actions)
+            {
+                if (UiManagedActionKeywords.Contains(action.Keyword))
+                {
+                    continue;
+                }
+
+                var args = string.Join(" ", action.Args);
+                var label = FilterCatalog.ChineseOfAction(action.Keyword);
+                var hint = action.Definition?.Hint;
+                var text = string.IsNullOrWhiteSpace(args) ? label : $"{label} {args}";
+                OtherActions.Add(string.IsNullOrWhiteSpace(hint) ? text : $"{text} — {hint}");
+            }
+
+            RaisePropertyChanged(nameof(HasOtherConditions), nameof(HasOtherActions));
+        }
+
+        /// <summary>外部追加条件/动作后，重新同步子编辑控件的状态而不触发写回。</summary>
+        public void ReloadFromModel()
+        {
+            _updating = true;
+            try
+            {
+                foreach (var vm in Numerics)
+                {
+                    var cond = Model.FindCondition(vm.Keyword);
+                    vm.IsEnabled = cond != null;
+                    vm.Operator = cond == null ? ">="
+                        : (cond.Op == CompareOp.Implicit || cond.Op == CompareOp.Equal ? "==" : cond.OpSymbol);
+                    vm.ValueText = cond?.FirstValue ?? string.Empty;
+                    vm.HasError = false;
+                }
+
+                foreach (var vm in Booleans)
+                {
+                    vm.Value = Model.FindCondition(vm.Keyword)?.FirstValue ?? string.Empty;
+                }
+            }
+            finally
+            {
+                _updating = false;
+            }
+
+            _preferredBaseTypeExact = Model.FindConditions("BaseType").FirstOrDefault() is not { } firstBase
+                                      || firstBase.Op == CompareOp.Equal;
+            RaisePropertyChanged(nameof(BaseTypeExact), nameof(BaseTypeMatchHint), nameof(RarityValue));
+            RebuildChips();
+            RebuildOtherConditions();
+            NotifyAppearancePropertiesChanged();
+            NotifyRuleStateChanged();
+        }
+
+        /// <summary>在条件页底部直接输入一条条件指令（例如 Sockets >= 3）。</summary>
+        public bool TryAddConditionLine(string? text, out string message)
+        {
+            var trimmed = (text ?? string.Empty).Trim();
+            if (trimmed.Length == 0)
+            {
+                message = "请输入条件指令，例如 Sockets >= 3 或 HasExplicitMod ...。";
+                return false;
+            }
+
+            var snippet = FilterParser.Parse($"Show\n    {trimmed}\n", null);
+            var parsed = snippet.Rules.FirstOrDefault();
+            if (parsed == null || (parsed.Conditions.Count == 0 && parsed.Actions.Count == 0))
+            {
+                message = "未识别的条件关键字，请确认指令名正确（例如 Sockets >= 3）。";
+                return false;
+            }
+
+            BeforeEdit?.Invoke(false);
+            foreach (var c in parsed.Conditions)
+            {
+                Model.Conditions.Add(c.Clone());
+            }
+
+            foreach (var a in parsed.Actions)
+            {
+                Model.Actions.Add(a.Clone());
+            }
+
+            Model.MarkModified();
+            ReloadFromModel();
+            OnChanged();
+            message = "已添加条件指令。";
+            return true;
         }
 
         internal void SetShowChinese(bool show)
@@ -464,7 +792,8 @@ namespace Poe2FilterEditor.ViewModels
                 chip.RefreshDisplay();
             }
 
-            RaisePropertyChanged(nameof(Headline), nameof(Subline));
+            RaisePropertyChanged(nameof(Headline), nameof(Subline), nameof(CardToolTip));
+            NotifyPreviewChanged();
         }
 
         // ==================== 数值条件 ====================
@@ -472,18 +801,17 @@ namespace Poe2FilterEditor.ViewModels
         private NumericConditionViewModel CreateNumeric(string keyword)
         {
             var condition = Model.FindCondition(keyword);
-            var vm = new NumericConditionViewModel(this, keyword, FilterCatalog.ChineseOfCondition(keyword))
+            FilterCatalog.TryGetCondition(keyword, out var def);
+            return new NumericConditionViewModel(this, keyword, FilterCatalog.ChineseOfCondition(keyword), def?.Description ?? "")
             {
                 IsEnabled = condition != null,
-                Operator = condition != null && condition.Op != CompareOp.Implicit
-                    ? condition.OpSymbol
-                    : ">=",
+                Operator = condition == null ? ">="
+                    : (condition.Op == CompareOp.Implicit || condition.Op == CompareOp.Equal ? "==" : condition.OpSymbol),
                 ValueText = condition?.FirstValue ?? string.Empty
             };
-            return vm;
         }
 
-        internal void ApplyNumeric(NumericConditionViewModel vm)
+        internal void ApplyNumeric(NumericConditionViewModel vm, bool isTyping = false)
         {
             if (_updating)
             {
@@ -498,9 +826,10 @@ namespace Poe2FilterEditor.ViewModels
                     vm.HasError = false;
                     if (Model.FindCondition(vm.Keyword) != null)
                     {
-                        BeforeEdit?.Invoke();
+                        BeforeEdit?.Invoke(false);
                         Model.RemoveCondition(vm.Keyword);
                         RebuildOtherConditions();
+                        RaisePropertyChanged(nameof(Subline), nameof(CardToolTip));
                         OnChanged();
                     }
 
@@ -516,13 +845,13 @@ namespace Poe2FilterEditor.ViewModels
 
                 vm.HasError = false;
 
-                BeforeEdit?.Invoke();
+                BeforeEdit?.Invoke(isTyping);
                 var condition = Model.GetOrCreateCondition(vm.Keyword);
                 condition.Op = FilterCondition.ParseOp(vm.Operator);
                 condition.Values.Clear();
                 condition.Values.Add(number.ToString());
                 Model.MarkModified();
-                RaisePropertyChanged(nameof(Subline), nameof(Headline));
+                RaisePropertyChanged(nameof(Subline), nameof(CardToolTip));
                 OnChanged();
             }
             finally
@@ -536,7 +865,8 @@ namespace Poe2FilterEditor.ViewModels
         private BooleanConditionViewModel CreateBoolean(string keyword)
         {
             var condition = Model.FindCondition(keyword);
-            return new BooleanConditionViewModel(this, keyword, FilterCatalog.ChineseOfCondition(keyword))
+            FilterCatalog.TryGetCondition(keyword, out var def);
+            return new BooleanConditionViewModel(this, keyword, FilterCatalog.ChineseOfCondition(keyword), def?.Description ?? "")
             {
                 Value = condition?.FirstValue ?? string.Empty
             };
@@ -556,20 +886,23 @@ namespace Poe2FilterEditor.ViewModels
                 {
                     if (Model.FindCondition(vm.Keyword) != null)
                     {
-                        BeforeEdit?.Invoke();
+                        BeforeEdit?.Invoke(false);
                         Model.RemoveCondition(vm.Keyword);
                         RebuildOtherConditions();
+                        RaisePropertyChanged(nameof(Subline), nameof(CardToolTip));
                         OnChanged();
                     }
 
                     return;
                 }
 
-                BeforeEdit?.Invoke();
+                BeforeEdit?.Invoke(false);
                 var condition = Model.GetOrCreateCondition(vm.Keyword);
+                condition.Op = CompareOp.Implicit;
                 condition.Values.Clear();
                 condition.Values.Add(vm.Value);
                 Model.MarkModified();
+                RaisePropertyChanged(nameof(Subline), nameof(CardToolTip));
                 OnChanged();
             }
             finally
@@ -580,7 +913,7 @@ namespace Poe2FilterEditor.ViewModels
 
         // ==================== 生成文本 ====================
 
-        public string RuleText => string.Join(Environment.NewLine, FilterWriter.WriteRule(Model, NormalizeOperators));
+        public string RuleText => string.Join(Environment.NewLine, FilterWriter.WriteRule(Model, false));
 
         public void RefreshText()
         {
@@ -593,5 +926,4 @@ namespace Poe2FilterEditor.ViewModels
             Changed?.Invoke(this, EventArgs.Empty);
         }
     }
-
 }

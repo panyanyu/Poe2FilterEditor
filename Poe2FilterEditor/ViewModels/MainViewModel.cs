@@ -17,6 +17,9 @@ namespace Poe2FilterEditor.ViewModels
         private readonly List<string> _undo = new();
         private readonly List<string> _redo = new();
         private readonly DispatcherTimer _refreshTimer;
+        private readonly DispatcherTimer _coalesceUndoTimer;
+        private FilterRule? _coalesceRule;
+        private readonly HashSet<int> _collapsedSections = new();
 
         private FilterDocument _document = new();
         private PaneEntry? _selectedEntry;
@@ -24,10 +27,22 @@ namespace Poe2FilterEditor.ViewModels
         private string _searchText = string.Empty;
         private string _statusMessage = "就绪";
         private bool _showIssues;
+        private bool _isStartupSample;
+        private int _issueFilterIndex = 0;
 
-        public MainViewModel()
+        public MainViewModel() : this(null)
+        {
+        }
+
+        /// <summary>可用 initialDocumentText 直接注入内存中的过滤器文本（避免启动读盘，便于测试或预览调用）。</summary>
+        public MainViewModel(string? initialDocumentText)
         {
             Settings = SettingsService.Load();
+            foreach (var line in Settings.CollapsedSectionLines)
+            {
+                _collapsedSections.Add(line);
+            }
+
             Database = ItemDatabase.Load(AppContext.BaseDirectory,
                 Settings.UserMappingFile ?? SettingsService.DefaultUserMappingFile);
 
@@ -39,15 +54,26 @@ namespace Poe2FilterEditor.ViewModels
                 Validate();
             };
 
+            _coalesceUndoTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(800) };
+            _coalesceUndoTimer.Tick += (_, _) =>
+            {
+                _coalesceUndoTimer.Stop();
+                _coalesceRule = null;
+            };
+
             NewCommand = new RelayCommand(() => NewDocument(true));
             OpenCommand = new RelayCommand(OpenFile);
             SaveCommand = new RelayCommand(() => Save());
             SaveAsCommand = new RelayCommand(() => SaveAs());
+            ExportGameCommand = new RelayCommand(() => ExportToGameFolder());
+            OpenFilterFolderCommand = new RelayCommand(OpenContainingFolder, () => !string.IsNullOrEmpty(Document.FilePath));
             AddRuleCommand = new RelayCommand(AddRule);
             DuplicateRuleCommand = new RelayCommand(DuplicateRule, () => SelectedRule != null);
             DeleteRuleCommand = new RelayCommand(DeleteRule, () => SelectedRule != null);
             MoveUpCommand = new RelayCommand(() => MoveRule(-1), () => SelectedRule != null);
             MoveDownCommand = new RelayCommand(() => MoveRule(1), () => SelectedRule != null);
+            MoveToTopCommand = new RelayCommand(() => MoveRuleToEdge(true), () => SelectedRule != null);
+            MoveToBottomCommand = new RelayCommand(() => MoveRuleToEdge(false), () => SelectedRule != null);
             ToggleDisableCommand = new RelayCommand(() => SelectedRule?.SetDisabled(!SelectedRule.IsDisabled), () => SelectedRule != null);
             ToggleShowCommand = new RelayCommand(() => SelectedRule?.SetShow(!SelectedRule.IsShow), () => SelectedRule != null);
             UndoCommand = new RelayCommand(Undo, () => CanUndo);
@@ -55,8 +81,22 @@ namespace Poe2FilterEditor.ViewModels
             CopyPreviewCommand = new RelayCommand(CopyPreview);
             ReloadCommand = new RelayCommand(Reload, () => !string.IsNullOrEmpty(Document.FilePath));
             ShowIssuesCommand = new RelayCommand(() => ShowIssues = !ShowIssues);
+            DismissSampleBannerCommand = new RelayCommand(() => IsStartupSample = false);
+            AddCustomConditionCommand = new RelayCommand(AddCustomCondition, () => SelectedRule != null);
+            SelectAllAppearanceTargetsCommand = new RelayCommand(() => SetVisibleAppearanceTargets(true));
+            ClearAppearanceTargetsCommand = new RelayCommand(() => SetVisibleAppearanceTargets(false));
+            ApplyAppearanceCommand = new RelayCommand(ApplyAppearanceToTargets, () => SelectedRule != null);
 
-            LoadStartupDocument();
+            if (initialDocumentText != null)
+            {
+                _document = FilterParser.Parse(initialDocumentText, null);
+                _document.EndsWithNewLine = initialDocumentText.EndsWith('\n');
+                AfterDocumentReplaced();
+            }
+            else
+            {
+                LoadStartupDocument();
+            }
         }
 
         public ItemDatabase Database { get; }
@@ -71,6 +111,8 @@ namespace Poe2FilterEditor.ViewModels
 
         public ObservableCollection<ValidationIssue> Issues { get; } = new();
 
+        public ObservableCollection<ValidationIssue> FilteredIssues { get; } = new();
+
         public ICommand NewCommand { get; }
 
         public ICommand OpenCommand { get; }
@@ -78,6 +120,10 @@ namespace Poe2FilterEditor.ViewModels
         public ICommand SaveCommand { get; }
 
         public ICommand SaveAsCommand { get; }
+
+        public ICommand ExportGameCommand { get; }
+
+        public ICommand OpenFilterFolderCommand { get; }
 
         public ICommand AddRuleCommand { get; }
 
@@ -88,6 +134,10 @@ namespace Poe2FilterEditor.ViewModels
         public ICommand MoveUpCommand { get; }
 
         public ICommand MoveDownCommand { get; }
+
+        public ICommand MoveToTopCommand { get; }
+
+        public ICommand MoveToBottomCommand { get; }
 
         public ICommand ToggleDisableCommand { get; }
 
@@ -103,6 +153,16 @@ namespace Poe2FilterEditor.ViewModels
 
         public ICommand ShowIssuesCommand { get; }
 
+        public ICommand DismissSampleBannerCommand { get; }
+
+        public ICommand AddCustomConditionCommand { get; }
+
+        public ICommand SelectAllAppearanceTargetsCommand { get; }
+
+        public ICommand ClearAppearanceTargetsCommand { get; }
+
+        public ICommand ApplyAppearanceCommand { get; }
+
         // ==================== 状态 ====================
 
         public string WindowTitle
@@ -116,20 +176,103 @@ namespace Poe2FilterEditor.ViewModels
 
         public string FilePathText => _document.DisplayPath;
 
+        /// <summary>状态栏短路径（避免超长绝对路径把操作反馈挤没），完整路径放 ToolTip。</summary>
+        public string FilePathShortText
+        {
+            get
+            {
+                if (string.IsNullOrEmpty(_document.FilePath))
+                {
+                    return "尚未保存到文件";
+                }
+
+                var dir = Path.GetFileName(Path.GetDirectoryName(_document.FilePath)?.TrimEnd('\\', '/') ?? string.Empty);
+                return string.IsNullOrEmpty(dir) ? _document.FileName : $"{dir}\\{_document.FileName}";
+            }
+        }
+
         public string FileName => _document.FileName;
 
         public int RuleCount => _document.RuleCount;
 
+        public string RuleListHeader => string.IsNullOrWhiteSpace(SearchText)
+            ? $"共 {RuleCount} 条"
+            : $"筛选出 {Entries.OfType<RuleViewModel>().Count()} / {RuleCount} 条";
+
+        public string ToggleDisableLabel => SelectedRule?.IsDisabled == true ? "启用" : "停用";
+
         public string StatusText =>
-            $"{_document.RuleCount} 条规则 · {Issues.Count} 个问题 · {EncodingText} · {NewLineText}";
+            $"{_document.RuleCount} 条规则 · {EncodingText} · {NewLineText}";
 
         public string EncodingText => _document.HasBom ? "UTF-8 BOM" : "UTF-8";
 
         public string NewLineText => _document.NewLine == "\r\n" ? "CRLF" : "LF";
 
-        public string IssueCountText => Issues.Count == 0 ? "无问题" : $"{Issues.Count} 个问题";
+        public string IssueCountText
+        {
+            get
+            {
+                var errors = Issues.Count(i => i.Severity == IssueSeverity.Error);
+                var warnings = Issues.Count(i => i.Severity == IssueSeverity.Warning);
+                var infos = Issues.Count - errors - warnings;
+                if (Issues.Count == 0)
+                {
+                    return "无问题";
+                }
 
-        public string IssueCountColor => Issues.Count == 0 ? "#6B6156" : "#E29A4A";
+                if (errors == 0 && warnings == 0)
+                {
+                    return $"{infos} 条提示（不碍运行）";
+                }
+
+                var parts = new List<string>();
+                if (errors > 0)
+                {
+                    parts.Add($"{errors} 错误");
+                }
+
+                if (warnings > 0)
+                {
+                    parts.Add($"{warnings} 警告");
+                }
+
+                return string.Join(" · ", parts);
+            }
+        }
+
+        public string IssueCountColor
+        {
+            get
+            {
+                if (Issues.Any(i => i.Severity == IssueSeverity.Error))
+                {
+                    return "#E0645A";
+                }
+
+                if (Issues.Any(i => i.Severity == IssueSeverity.Warning))
+                {
+                    return "#E29A4A";
+                }
+
+                return Issues.Count > 0 ? "#7FA9C9" : "#6B6156";
+            }
+        }
+
+        public IReadOnlyList<string> IssueFilterOptions { get; } = new[] { "错误与警告", "全部（含提示）", "仅错误" };
+
+        public int IssueFilterIndex
+        {
+            get => _issueFilterIndex;
+            set
+            {
+                if (SetProperty(ref _issueFilterIndex, value))
+                {
+                    RefreshFilteredIssues();
+                }
+            }
+        }
+
+        public string IssueSummaryText => $"显示 {FilteredIssues.Count} / 共 {Issues.Count} 条 · 单击定位";
 
         public string StatusMessage
         {
@@ -140,7 +283,22 @@ namespace Poe2FilterEditor.ViewModels
         public bool ShowIssues
         {
             get => _showIssues;
-            set => SetProperty(ref _showIssues, value);
+            set
+            {
+                if (SetProperty(ref _showIssues, value))
+                {
+                    if (value && !Issues.Any(i => i.Severity != IssueSeverity.Info) && _issueFilterIndex != 1)
+                    {
+                        IssueFilterIndex = 1;
+                    }
+                }
+            }
+        }
+
+        public bool IsStartupSample
+        {
+            get => _isStartupSample;
+            set => SetProperty(ref _isStartupSample, value);
         }
 
         public string SearchText
@@ -152,7 +310,10 @@ namespace Poe2FilterEditor.ViewModels
                 {
                     RebuildEntries();
                     RebuildPreview();
-                    StatusMessage = string.IsNullOrWhiteSpace(_searchText) ? "就绪" : $"正在筛选：{_searchText}";
+                    RaisePropertyChanged(nameof(RuleListHeader));
+                    StatusMessage = string.IsNullOrWhiteSpace(_searchText)
+                        ? "已清除搜索"
+                        : $"正在筛选：{_searchText}（{Entries.OfType<RuleViewModel>().Count()} 条匹配）";
                 }
             }
         }
@@ -178,29 +339,6 @@ namespace Poe2FilterEditor.ViewModels
             }
         }
 
-        public bool NormalizeOperators
-        {
-            get => Settings.NormalizeOperatorsOnSave;
-            set
-            {
-                if (Settings.NormalizeOperatorsOnSave == value)
-                {
-                    return;
-                }
-
-                Settings.NormalizeOperatorsOnSave = value;
-                SettingsService.Save(Settings);
-                foreach (var vm in Entries.OfType<RuleViewModel>())
-                {
-                    vm.NormalizeOperators = value;
-                    vm.RefreshText();
-                }
-
-                RaisePropertyChanged(nameof(NormalizeOperators));
-                ScheduleRefresh();
-            }
-        }
-
         public string SoundRootDirectory
         {
             get => Settings.SoundRootDirectory ?? string.Empty;
@@ -222,6 +360,39 @@ namespace Poe2FilterEditor.ViewModels
                 RaisePropertyChanged(nameof(SoundRootDirectory));
                 Validate();
             }
+        }
+
+        public string GameFilterDirectory
+        {
+            get => Settings.GameFilterDirectory ?? string.Empty;
+            set
+            {
+                var normalized = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+                if (Settings.GameFilterDirectory == normalized)
+                {
+                    return;
+                }
+
+                Settings.GameFilterDirectory = normalized;
+                SettingsService.Save(Settings);
+                RaisePropertyChanged(nameof(GameFilterDirectory));
+            }
+        }
+
+        private string _newConditionLine = string.Empty;
+
+        public string NewConditionLine
+        {
+            get => _newConditionLine;
+            set => SetProperty(ref _newConditionLine, value);
+        }
+
+        private string _customConditionStatus = string.Empty;
+
+        public string CustomConditionStatus
+        {
+            get => _customConditionStatus;
+            set => SetProperty(ref _customConditionStatus, value);
         }
 
         public string MappingSummary =>
@@ -254,12 +425,19 @@ namespace Poe2FilterEditor.ViewModels
             get => _selectedEntry;
             set
             {
+                if (value is SectionEntry)
+                {
+                    // 分组标题不抢占规则选择，避免中栏变成空白
+                    return;
+                }
+
                 if (!SetProperty(ref _selectedEntry, value))
                 {
                     return;
                 }
 
-                RaisePropertyChanged(nameof(SelectedRule), nameof(HasSelection), nameof(SelectionTitle));
+                RaisePropertyChanged(nameof(SelectedRule), nameof(HasSelection), nameof(SelectionTitle),
+                    nameof(ToggleDisableLabel));
                 RaiseCommandStates();
 
                 if (value is RuleViewModel rule)
@@ -317,7 +495,8 @@ namespace Poe2FilterEditor.ViewModels
             if (File.Exists(sample))
             {
                 OpenPath(sample, false);
-                StatusMessage = "已载入示例过滤器 xx-1.0.filter，可另存为自己的过滤器。";
+                IsStartupSample = true;
+                StatusMessage = "当前载入的是示例过滤器（仅供体验），请用「另存为」保存成自己的过滤器。";
                 return;
             }
 
@@ -329,6 +508,7 @@ namespace Poe2FilterEditor.ViewModels
             try
             {
                 _document = FilterFileService.Load(path);
+                IsStartupSample = false;
                 if (remember)
                 {
                     Settings.LastFilePath = path;
@@ -381,10 +561,11 @@ namespace Poe2FilterEditor.ViewModels
             var text = $"# POE2 国服物品过滤器\r\n# 创建于 {stamp}\r\n# 提示：规则中的物品名称在界面显示为国服中文名，文件内保存英文内部名。\r\n\r\n";
             _document = FilterParser.Parse(text, null);
             _document.EndsWithNewLine = true;
+            IsStartupSample = false;
             _undo.Clear();
             _redo.Clear();
             AfterDocumentReplaced();
-            StatusMessage = "已新建过滤器";
+            StatusMessage = "已新建空过滤器：点击左侧「＋ 新增规则」添加草稿（默认停用，不会截胡掉落）";
         }
 
         public bool Save()
@@ -421,11 +602,106 @@ namespace Poe2FilterEditor.ViewModels
             return SaveTo(dialog.FileName);
         }
 
+        /// <summary>导出到游戏过滤器目录，并在保存后给出游戏内刷新步骤。</summary>
+        public bool ExportToGameFolder()
+        {
+            var dialog = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "导出过滤器到游戏目录",
+                Filter = "过滤器文件 (*.filter)|*.filter",
+                FileName = _document.FileName,
+                AddExtension = true,
+                DefaultExt = ".filter"
+            };
+
+            var dir = ResolveGameFilterDirectory();
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(dir))
+                {
+                    Directory.CreateDirectory(dir);
+                    if (Directory.Exists(dir))
+                    {
+                        dialog.InitialDirectory = dir;
+                    }
+                }
+            }
+            catch
+            {
+                // 目录不可写时交由对话框默认位置
+            }
+
+            if (dialog.ShowDialog() != true)
+            {
+                return false;
+            }
+
+            if (!SaveTo(dialog.FileName))
+            {
+                return false;
+            }
+
+            GameFilterDirectory = Path.GetDirectoryName(dialog.FileName) ?? string.Empty;
+            MessageBox.Show(
+                $"已导出到：\n{dialog.FileName}\n\n" +
+                "接下来在 POE2 游戏内生效：\n" +
+                "1. 按 Esc → 选项（Options）→ 界面（UI）\n" +
+                "2. 拉到底部「物品过滤器」下拉框，选中刚保存的文件名\n" +
+                "   （若已选中该文件但样式没变化，先切到别的过滤器再切回来即可强制重载）\n\n" +
+                "以后在本工具里直接 Ctrl+S 会更新这个游戏目录中的文件。",
+                "导出成功 — 游戏内刷新步骤",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            StatusMessage = "已导出到游戏目录，按提示在游戏「界面 → 物品过滤器」中选中/重选即可生效";
+            return true;
+        }
+
+        public string ResolveGameFilterDirectory()
+        {
+            if (!string.IsNullOrWhiteSpace(Settings.GameFilterDirectory) && Directory.Exists(Settings.GameFilterDirectory))
+            {
+                return Settings.GameFilterDirectory!;
+            }
+
+            var docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            var candidates = new[]
+            {
+                Path.Combine(docs, "My Games", "Path of Exile 2"),
+                Path.Combine(docs, "Path of Exile 2")
+            };
+            return candidates.FirstOrDefault(Directory.Exists) ?? candidates[0];
+        }
+
+        private void OpenContainingFolder()
+        {
+            try
+            {
+                var path = _document.FilePath;
+                if (string.IsNullOrEmpty(path))
+                {
+                    return;
+                }
+
+                var args = File.Exists(path) ? $"/select,\"{path}\"" : $"\"{Path.GetDirectoryName(path)}\"";
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = "explorer.exe",
+                    Arguments = args,
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = $"无法打开文件夹：{ex.Message}";
+            }
+        }
+
         private bool SaveTo(string path)
         {
             try
             {
-                FilterFileService.Save(_document, path, Settings.NormalizeOperatorsOnSave);
+                FilterFileService.Save(_document, path, false);
+                IsStartupSample = false;
 
                 Settings.LastFilePath = path;
                 Settings.LastDirectory = Path.GetDirectoryName(path);
@@ -440,8 +716,8 @@ namespace Poe2FilterEditor.ViewModels
                 RebuildPreview();
                 Validate();
                 RaiseCommandStates();
-                RaisePropertyChanged(nameof(IsDirty), nameof(WindowTitle), nameof(FilePathText), nameof(FileName),
-                    nameof(StatusText));
+                RaisePropertyChanged(nameof(IsDirty), nameof(WindowTitle), nameof(FilePathText), nameof(FilePathShortText),
+                    nameof(FileName), nameof(StatusText));
                 StatusMessage = $"已保存到 {path}";
                 return true;
             }
@@ -488,6 +764,5 @@ namespace Poe2FilterEditor.ViewModels
                 _ => false
             };
         }
-
     }
 }

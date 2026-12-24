@@ -2,8 +2,8 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="颜色"
-        Width="304"
-        Height="440"
+        Width="330"
+        Height="460"
         ResizeMode="NoResize"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False"
@@ -46,47 +46,51 @@
                 </Border>
             </Border>
 
-            <!-- 滑块 -->
+            <!-- 滑块 + 可直接输入的数字框 -->
             <StackPanel Grid.Row="2">
                 <Grid Margin="0,0,0,8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="26" />
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="38" />
+                        <ColumnDefinition Width="48" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0" Text="R" Style="{StaticResource FieldLabel}" />
                     <Slider x:Name="RSlider" Grid.Column="1" Minimum="0" Maximum="255" ValueChanged="OnSliderChanged" Margin="6,0" />
-                    <TextBlock x:Name="RValue" Grid.Column="2" Text="255" Style="{StaticResource MonoText}" TextAlignment="Right" VerticalAlignment="Center" />
+                    <TextBox x:Name="RValue" Grid.Column="2" Text="255" TextAlignment="Right" Padding="3,2" MinHeight="26"
+                             LostFocus="OnChannelLostFocus" KeyDown="OnChannelKeyDown" />
                 </Grid>
                 <Grid Margin="0,0,0,8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="26" />
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="38" />
+                        <ColumnDefinition Width="48" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0" Text="G" Style="{StaticResource FieldLabel}" />
                     <Slider x:Name="GSlider" Grid.Column="1" Minimum="0" Maximum="255" ValueChanged="OnSliderChanged" Margin="6,0" />
-                    <TextBlock x:Name="GValue" Grid.Column="2" Text="255" Style="{StaticResource MonoText}" TextAlignment="Right" VerticalAlignment="Center" />
+                    <TextBox x:Name="GValue" Grid.Column="2" Text="255" TextAlignment="Right" Padding="3,2" MinHeight="26"
+                             LostFocus="OnChannelLostFocus" KeyDown="OnChannelKeyDown" />
                 </Grid>
                 <Grid Margin="0,0,0,8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="26" />
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="38" />
+                        <ColumnDefinition Width="48" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0" Text="B" Style="{StaticResource FieldLabel}" />
                     <Slider x:Name="BSlider" Grid.Column="1" Minimum="0" Maximum="255" ValueChanged="OnSliderChanged" Margin="6,0" />
-                    <TextBlock x:Name="BValue" Grid.Column="2" Text="255" Style="{StaticResource MonoText}" TextAlignment="Right" VerticalAlignment="Center" />
+                    <TextBox x:Name="BValue" Grid.Column="2" Text="255" TextAlignment="Right" Padding="3,2" MinHeight="26"
+                             LostFocus="OnChannelLostFocus" KeyDown="OnChannelKeyDown" />
                 </Grid>
                 <Grid Margin="0,0,0,10">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="26" />
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="38" />
+                        <ColumnDefinition Width="48" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="A" Style="{StaticResource FieldLabel}" ToolTip="透明度" />
+                    <TextBlock Grid.Column="0" Text="A" Style="{StaticResource FieldLabel}" ToolTip="透明度：255 不透明，0 全透明" />
                     <Slider x:Name="ASlider" Grid.Column="1" Minimum="0" Maximum="255" ValueChanged="OnSliderChanged" Margin="6,0" />
-                    <TextBlock x:Name="AValue" Grid.Column="2" Text="255" Style="{StaticResource MonoText}" TextAlignment="Right" VerticalAlignment="Center" />
+                    <TextBox x:Name="AValue" Grid.Column="2" Text="255" TextAlignment="Right" Padding="3,2" MinHeight="26"
+                             ToolTip="透明度 0~255" LostFocus="OnChannelLostFocus" KeyDown="OnChannelKeyDown" />
                 </Grid>
             </StackPanel>
 
@@ -100,7 +104,7 @@
                 <TextBox x:Name="HexBox" Grid.Column="1" Text="#FFFFFF" LostFocus="OnHexLostFocus" KeyDown="OnHexKeyDown" />
             </Grid>
 
-            <TextBlock Grid.Row="4" Text="常用颜色" Style="{StaticResource SectionTitle}" Margin="0,0,0,8" />
+            <TextBlock Grid.Row="4" Text="常用配色（悬停看中文名称）" Style="{StaticResource SectionTitle}" Margin="0,0,0,8" />
 
             <ScrollViewer Grid.Row="5" VerticalScrollBarVisibility="Auto">
                 <WrapPanel x:Name="PresetPanel" />

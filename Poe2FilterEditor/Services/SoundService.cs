@@ -67,7 +67,7 @@ namespace Poe2FilterEditor.Services
             return SupportedExtensions.Contains(extension);
         }
 
-        public static string? PickFolder(string? initialDirectory)
+        public static string? PickFile(string? initialDirectory)
         {
             var dialog = new Microsoft.Win32.OpenFileDialog
             {

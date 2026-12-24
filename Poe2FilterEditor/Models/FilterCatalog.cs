@@ -75,7 +75,8 @@ namespace Poe2FilterEditor.Models
         public static readonly IReadOnlyDictionary<string, string> RetiredClasses =
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
-                ["Shields"] = "Shields 已拆分为 Tower Shields（塔盾）、Crest Shields（纹章盾）、Targes（圆盾），请改用新类别。"
+                ["Shields"] = "Shields 已拆分为 Tower Shields（塔盾）、Crest Shields（纹章盾）、Targes（圆盾），请改用新类别。",
+                ["Currency"] = "Currency 在 1.0 中已拆分：可堆叠通货请改用 Stackable Currency（可堆叠通货）等更具体的类别，旧类别可能无法命中。"
             };
 
         public static readonly string[] EffectColors =
@@ -100,8 +101,8 @@ namespace Poe2FilterEditor.Models
             new("Class", "物品类别", ConditionValueKind.Text, true, null, "对应游戏内的物品类别，例如 Currency、Belts。"),
             new("BaseType", "物品名称", ConditionValueKind.Text, true, null, "物品的英文内部名，界面显示为国服中文名。"),
             new("Rarity", "稀有度", ConditionValueKind.Enumeration, false, Rarities, "普通 / 魔法 / 稀有 / 传奇。"),
-            new("ItemLevel", "物品等级", ConditionValueKind.Number, false, null, "物品自身的等级。"),
-            new("DropLevel", "掉落等级", ConditionValueKind.Number, false, null, "物品的掉落等级需求。"),
+            new("ItemLevel", "物品等级", ConditionValueKind.Number, false, null, "物品等级（ilvl）：决定装备可出现的词缀阶级，高等级底材常用条件，不等于掉落等级。"),
+            new("DropLevel", "掉落等级", ConditionValueKind.Number, false, null, "掉落等级（DropLevel）：基底本身能在多少级区域掉落的要求，决定不了词缀阶级。"),
             new("AreaLevel", "区域等级", ConditionValueKind.Number, false, null, "所在区域等级。"),
             new("GemLevel", "宝石等级", ConditionValueKind.Number, false, null, "未切割宝石的等级。"),
             new("StackSize", "堆叠数量", ConditionValueKind.Number, false, null, "可堆叠物品的数量。"),
@@ -129,7 +130,7 @@ namespace Poe2FilterEditor.Models
             new("HasVaalUniqueMod", "瓦尔传奇词缀", ConditionValueKind.Boolean, false, null, "是否带有瓦尔传奇词缀（1.0）。"),
             new("TwiceCorrupted", "双重腐化", ConditionValueKind.Boolean, false, null, "是否为双重腐化物品（1.0）。"),
             new("AlwaysShow", "始终显示", ConditionValueKind.Boolean, false, null, "是否始终显示（1.0）。"),
-            new("UnidentifiedItemTier", "未鉴定等级", ConditionValueKind.Number, false, null, "未鉴定物品的阶级（1.0）。"),
+            new("UnidentifiedItemTier", "未鉴定等级", ConditionValueKind.Number, false, null, "未鉴定物品的阶级（1.0）：无需鉴定即可按暗金/词缀价值阶级过滤。"),
             new("HasCruciblePassiveTree", "熔炉天赋树", ConditionValueKind.Boolean, false, null, "是否带有熔炉天赋树。")
         };
 
@@ -141,12 +142,12 @@ namespace Poe2FilterEditor.Models
             new("SetFontSize", "字体大小", "1 ~ 45"),
             new("PlayEffect", "掉落光柱", "颜色，可附加 Temp"),
             new("MinimapIcon", "小地图图标", "大小 0-2、颜色、形状"),
-            new("PlayAlertSound", "提示音", "音效 ID 或名称，可附加音量"),
+            new("PlayAlertSound", "内置提示音", "游戏内置音效 ID（如 1~16），可附加音量 0~300"),
             new("CustomAlertSound", "自定义音效", "音效文件路径，可附加音量"),
             new("CustomAlertSoundOptional", "自定义音效（可选）", "音效文件缺失时静默"),
             new("DisableDropSound", "关闭掉落音", "无参数"),
             new("EnableDropSound", "开启掉落音", "无参数"),
-            new("Continue", "继续匹配", "继续执行后续规则")
+            new("Continue", "继续匹配（Continue）", "命中后仍继续向下匹配其它规则（用于叠加颜色/音效），会打破「首条命中即停止」规则")
         };
 
         private static readonly Dictionary<string, ConditionDefinition> ConditionMap =

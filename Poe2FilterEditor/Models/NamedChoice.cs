@@ -3,15 +3,19 @@ namespace Poe2FilterEditor.Models
     /// <summary>下拉框用的「值 + 中文文本」选项。</summary>
     public sealed class NamedChoice
     {
-        public NamedChoice(string value, string text)
+        public NamedChoice(string value, string text, string? swatchHex = null)
         {
             Value = value;
             Text = text;
+            SwatchHex = swatchHex;
         }
 
         public string Value { get; }
 
         public string Text { get; }
+
+        /// <summary>下拉项左侧显示的色点颜色（十六进制），非颜色项为 null。</summary>
+        public string? SwatchHex { get; }
 
         public override string ToString() => Text;
 
@@ -70,10 +74,26 @@ namespace Poe2FilterEditor.Models
             var result = new NamedChoice[colors.Length];
             for (var i = 0; i < colors.Length; i++)
             {
-                result[i] = new NamedChoice(colors[i], FilterCatalog.ColorToChinese(colors[i]));
+                result[i] = new NamedChoice(colors[i], FilterCatalog.ColorToChinese(colors[i]), ColorSwatchHex(colors[i]));
             }
 
             return result;
         }
+
+        public static string ColorSwatchHex(string color) => color.ToLowerInvariant() switch
+        {
+            "red" => "#E53935",
+            "green" => "#43A047",
+            "blue" => "#1E88E5",
+            "brown" => "#8D6E63",
+            "white" => "#FAFAFA",
+            "yellow" => "#FDD835",
+            "cyan" => "#00ACC1",
+            "grey" => "#9E9E9E",
+            "orange" => "#FB8C00",
+            "pink" => "#EC407A",
+            "purple" => "#AB47BC",
+            _ => "#888888"
+        };
     }
 }

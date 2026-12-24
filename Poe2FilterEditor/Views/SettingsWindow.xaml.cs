@@ -33,6 +33,20 @@ namespace Poe2FilterEditor.Views
             }
         }
 
+        private void OnBrowseGameDir(object sender, RoutedEventArgs e)
+        {
+            var dialog = new Microsoft.Win32.OpenFolderDialog
+            {
+                Title = "选择游戏过滤器目录",
+                InitialDirectory = _vm.ResolveGameFilterDirectory()
+            };
+
+            if (dialog.ShowDialog() == true)
+            {
+                _vm.GameFilterDirectory = dialog.FolderName;
+            }
+        }
+
         private void OnImportMapping(object sender, RoutedEventArgs e)
         {
             var dialog = new Microsoft.Win32.OpenFileDialog

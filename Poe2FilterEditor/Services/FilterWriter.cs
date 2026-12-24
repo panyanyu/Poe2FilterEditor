@@ -95,8 +95,10 @@ namespace Poe2FilterEditor.Services
             var definition = condition.Definition;
             var forceQuote = definition != null && definition.Kind == ConditionValueKind.Text;
 
+            // == / >= 与隐式匹配（子串 / 等于）语义不同，任何情况下都不能删除比较符。
+            // normalizeOperators 参数仅为兼容旧调用签名保留。
             var parts = new List<string> { condition.Keyword };
-            if (!normalizeOperators && condition.Op != CompareOp.Implicit)
+            if (condition.Op != CompareOp.Implicit)
             {
                 parts.Add(condition.OpSymbol);
             }
@@ -160,13 +162,7 @@ namespace Poe2FilterEditor.Services
         /// </summary>
         public static bool NeedsRegenerate(FilterRule rule, bool normalizeOperators)
         {
-            var needs = rule.IsModified || rule.IsDisabled != rule.OriginallyDisabled;
-            if (normalizeOperators)
-            {
-                needs |= rule.Conditions.Any(c => c.Op != CompareOp.Implicit);
-            }
-
-            return needs;
+            return rule.IsModified || rule.IsDisabled != rule.OriginallyDisabled;
         }
     }
 }

@@ -9,7 +9,7 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>Poe2FilterEditor</AssemblyName>
     <RootNamespace>Poe2FilterEditor</RootNamespace>
-    <Version>1.0.2</Version>
+    <Version>1.0.3</Version>
     <Product>POE2 国服过滤器编辑器</Product>
     <Company>Poe2FilterEditor</Company>
     <ApplicationIcon />

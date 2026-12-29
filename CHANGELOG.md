@@ -47,7 +47,7 @@
 - **测试规模与交互覆盖**：测试总数从 84 增至 **117**，新增解析/写回、3 参颜色、`!=`、未知指令、撤销脏标记、行号、映射事务与损坏容错、原子保存锁定/备份测试，以及基于真实 `MainWindow` + TextBox + Dispatcher 的交互测试（Delay/LostFocus 输入提交、预览原位更新、取色器校验）和非模态弹窗注入防死锁；当前整体行覆盖率约 72%，CI 设 65% 行覆盖门禁。
 - **`--ui-smoke` 隔离**：冒烟模式使用独立临时 AppData 目录并在结束后清理，支持 `POE2_UI_SMOKE_LOG` 指定日志路径，不再读写开发者真实的 `%APPDATA%\Poe2FilterEditor\settings.json`；CI 额外断言进程退出码为 0。
 - **抓取脚本修复**：改用 `ConvertTo-Json` 正确转义并原子写盘、自动创建输出父目录；`-CacheMaxAgeHours` 支持缓存过期时间（默认 24 小时）；同 slug 多类别按明确优先级取主类别；合并仓库内 `tools/item-supplements.json` 防止重抓丢失补充映射与类别；保持 UTF-8 BOM 兼容 PowerShell 5.1。
-- **工程与 CI/CD**：补 `Directory.Build.props`（全局警告即错误、确定性构建、锁文件生成）、`NuGet packages.lock.json` 与 CI `--locked-mode`、NuGet 缓存、`global.json`、`.editorconfig`、`dependabot.yml`、`InternalsVisibleTo`、多尺寸应用图标 `Assets/app.ico`、`MIT LICENSE` 与本 `CHANGELOG.md`。
+- **工程与 CI/CD**：补 `Directory.Build.props`（全局警告即错误、确定性构建、锁文件生成）、`NuGet.Config`（仅官方源）+ 官方源生成的 `NuGet packages.lock.json` 与 CI `--locked-mode`、NuGet 缓存、`global.json`、`.editorconfig`、`dependabot.yml`、`InternalsVisibleTo`、多尺寸应用图标 `Assets/app.ico`、`MIT LICENSE` 与本 `CHANGELOG.md`。
 - **发布流程**：新增 `v*` tag 自动发布工作流（校验 tag 与 csproj 版本一致 → build/test/smoke → 发布 framework/self-contained 双 zip + `SHA256SUMS.txt` → 用 CHANGELOG 对应版本段落创建/更新 GitHub Release）。示例移至 `Samples/`，发布包只附带 `Samples/xx-1.0.filter`（不再把旧 `xx-0.4.filter` 散在根目录）。
 - **许可说明**：本仓库代码采用 MIT 许可。第三方 NeverSink 过滤器及其名称归原作者所有，不随仓库或发布包分发；本地参考文件已加入 `.gitignore`。
 

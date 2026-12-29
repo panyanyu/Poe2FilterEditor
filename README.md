@@ -68,7 +68,7 @@ Show
 ## 运行与构建
 
 - 需要 .NET 8 桌面运行时（Windows 10 1809+ / Windows 11）；构建需要 .NET 8 SDK（`global.json` 允许向上滚动到更高主版本 SDK）。
-- 仓库使用 NuGet 锁文件（`packages.lock.json`），CI 强制 `--locked-mode`。
+- 仓库使用 `NuGet.Config` 固定仅使用 nuget.org 官方源（清除本机 Visual Studio 离线包目录，避免离线包重打包哈希不同），并使用 NuGet 锁文件（`packages.lock.json`），CI 强制 `--locked-mode`。
 
 ```powershell
 dotnet restore Poe2FilterEditor.sln --locked-mode

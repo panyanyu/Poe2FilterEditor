@@ -61,7 +61,7 @@ jobs:
           if ($lineRate -lt 0.65) { throw "Line coverage $lineRate below 0.65 floor" }
 
       - name: Upload coverage reports
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-reports
           path: TestResults/**/coverage.cobertura.xml

@@ -7,7 +7,8 @@ using Poe2FilterEditor.Models;
 namespace Poe2FilterEditor.Services
 {
     /// <summary>
-    /// FilterDocument → 文本。未修改的规则原样输出，已修改的规则按统一格式输出。
+    /// FilterDocument → 文本。未修改的规则原样输出；已修改的规则按 BodyEntries 原始相对顺序输出，
+    /// 保留规则内注释、未知指令与空行的位置。
     /// </summary>
     public static class FilterWriter
     {
@@ -37,7 +38,6 @@ namespace Poe2FilterEditor.Services
                     case FilterRule rule:
                         lines.AddRange(WriteRule(rule, normalizeOperators));
                         break;
-
                 }
             }
 
@@ -54,40 +54,80 @@ namespace Poe2FilterEditor.Services
             return sb.ToString();
         }
 
-        /// <summary>生成单条规则的文本行（不含启用/停用前缀）。</summary>
+        /// <summary>生成单条规则的文本行（不含停用注释前缀）。</summary>
         public static List<string> BuildRuleLines(FilterRule rule, bool normalizeOperators)
         {
             var header = rule.IsShow ? "Show" : "Hide";
-            if (!string.IsNullOrWhiteSpace(rule.HeaderComment))
+            if (rule.HasHeaderComment || !string.IsNullOrWhiteSpace(rule.HeaderComment))
             {
-                header += $"    # {rule.HeaderComment}";
+                header = AppendComment(header, rule.HeaderComment, rule.HasHeaderComment || !string.IsNullOrWhiteSpace(rule.HeaderComment));
             }
 
             var lines = new List<string> { header };
+            var emittedConditions = new HashSet<FilterCondition>();
+            var emittedActions = new HashSet<FilterAction>();
+            var emittedExtraCounts = new Dictionary<string, int>(StringComparer.Ordinal);
 
+            foreach (var entry in rule.BodyEntries)
+            {
+                switch (entry.Kind)
+                {
+                    case FilterBodyEntryKind.Condition when entry.Condition != null && rule.Conditions.Contains(entry.Condition):
+                        lines.Add(Indent + FormatCondition(entry.Condition, normalizeOperators));
+                        emittedConditions.Add(entry.Condition);
+                        break;
+                    case FilterBodyEntryKind.Action when entry.Action != null && rule.Actions.Contains(entry.Action):
+                        lines.Add(Indent + FormatAction(entry.Action));
+                        emittedActions.Add(entry.Action);
+                        break;
+                    case FilterBodyEntryKind.Extra:
+                        AppendExtraLine(lines, entry.Text);
+                        emittedExtraCounts[entry.Text] = emittedExtraCounts.TryGetValue(entry.Text, out var count) ? count + 1 : 1;
+                        break;
+                }
+            }
+
+            // 兼容直接对 Conditions / Actions / ExtraLines 列表操作的调用方：补充尚未出现在 BodyEntries 的条目。
             foreach (var condition in rule.Conditions)
             {
-                lines.Add(Indent + FormatCondition(condition, normalizeOperators));
+                if (!emittedConditions.Contains(condition))
+                {
+                    lines.Add(Indent + FormatCondition(condition, normalizeOperators));
+                }
             }
 
             foreach (var action in rule.Actions)
             {
-                lines.Add(Indent + FormatAction(action));
+                if (!emittedActions.Contains(action))
+                {
+                    lines.Add(Indent + FormatAction(action));
+                }
             }
 
             foreach (var extra in rule.ExtraLines)
             {
-                // 停用规则里保留的空白行占位（Parser 生成）：写回时还原为空白行
-                if (extra.StartsWith(FilterParser.BlankBodyLinePrefix, StringComparison.Ordinal))
+                if (emittedExtraCounts.TryGetValue(extra, out var remaining) && remaining > 0)
                 {
-                    lines.Add(Indent + extra.Substring(FilterParser.BlankBodyLinePrefix.Length));
+                    emittedExtraCounts[extra] = remaining - 1;
                     continue;
                 }
 
-                lines.Add(Indent + extra);
+                AppendExtraLine(lines, extra);
             }
 
             return lines;
+        }
+
+        private static void AppendExtraLine(List<string> lines, string extra)
+        {
+            if (extra.StartsWith(FilterParser.BlankBodyLinePrefix, StringComparison.Ordinal))
+            {
+                var suffix = extra.Substring(FilterParser.BlankBodyLinePrefix.Length);
+                lines.Add(suffix.Length > 0 ? suffix : Indent);
+                return;
+            }
+
+            lines.Add(Indent + extra);
         }
 
         public static string FormatCondition(FilterCondition condition, bool normalizeOperators)
@@ -110,7 +150,7 @@ namespace Poe2FilterEditor.Services
             }
 
             var text = string.Join(" ", parts);
-            return AppendComment(text, condition.InlineComment);
+            return AppendComment(text, condition.InlineComment, condition.HasInlineComment || !string.IsNullOrWhiteSpace(condition.InlineComment));
         }
 
         public static string FormatAction(FilterAction action)
@@ -125,17 +165,17 @@ namespace Poe2FilterEditor.Services
             }
 
             var text = string.Join(" ", parts);
-            return AppendComment(text, action.InlineComment);
+            return AppendComment(text, action.InlineComment, action.HasInlineComment || !string.IsNullOrWhiteSpace(action.InlineComment));
         }
 
-        private static string AppendComment(string text, string? comment)
+        private static string AppendComment(string text, string? comment, bool hasComment)
         {
-            if (string.IsNullOrWhiteSpace(comment))
+            if (!hasComment)
             {
                 return text;
             }
 
-            return $"{text}    # {comment}";
+            return string.IsNullOrWhiteSpace(comment) ? $"{text}    #" : $"{text}    # {comment}";
         }
 
         /// <summary>该规则最终写出的行（未修改时返回原始文本）。</summary>
@@ -155,14 +195,34 @@ namespace Poe2FilterEditor.Services
             return generated;
         }
 
-        /// <summary>
-        /// 是否需要按模型重排版。停用状态本身不算「修改」：
-        /// 用户手动停用时 <see cref="FilterRule.IsModified"/> 已经是 true，
-        /// 而文件中本来就注释掉的规则应当原样写回，避免无意义的 diff。
-        /// </summary>
         public static bool NeedsRegenerate(FilterRule rule, bool normalizeOperators)
         {
             return rule.IsModified || rule.IsDisabled != rule.OriginallyDisabled;
+        }
+
+        /// <summary>按当前文档顺序刷新每个节点（含规则）的实际起始行号（1 起）。</summary>
+        public static void UpdateLineNumbers(FilterDocument document, bool normalizeOperators = false)
+        {
+            var lineNumber = 1;
+            foreach (var node in document.Nodes)
+            {
+                node.LineNumber = lineNumber;
+                switch (node)
+                {
+                    case CommentNode comment:
+                        lineNumber += comment.Lines.Count;
+                        break;
+                    case BlankNode blank:
+                        lineNumber += Math.Max(blank.Count, 1);
+                        break;
+                    case RawNode:
+                        lineNumber += 1;
+                        break;
+                    case FilterRule rule:
+                        lineNumber += WriteRule(rule, normalizeOperators).Count;
+                        break;
+                }
+            }
         }
     }
 }

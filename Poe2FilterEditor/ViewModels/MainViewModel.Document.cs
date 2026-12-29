@@ -20,19 +20,91 @@ namespace Poe2FilterEditor.ViewModels
             public List<(FilterRule Rule, string Title)> Rules { get; } = new();
         }
 
+        private bool _appearanceTargetsInitialized;
+
+        // ==================== 标题注释 ====================
+
+        private CommentNode? FindAdjacentTitleComment(FilterRule rule)
+        {
+            var index = _document.Nodes.IndexOf(rule);
+            if (index <= 0 || _document.Nodes[index - 1] is not CommentNode comment || comment.Lines.Count != 1)
+            {
+                return null;
+            }
+
+            var raw = comment.Lines[0].TrimStart('#').Trim();
+            if (raw.Length == 0 || raw.All(ch => ch is '=' or '-' or '*'))
+            {
+                return null;
+            }
+
+            return comment;
+        }
+
+        private string GetRuleTitle(FilterRule rule)
+        {
+            var comment = FindAdjacentTitleComment(rule);
+            return comment == null ? string.Empty : CleanTitleText(comment.Lines[0]);
+        }
+
+        private static string CleanTitleText(string text)
+        {
+            var line = text.Replace("\r", " ").Replace("\n", " ").Trim();
+            line = line.TrimStart('#').Trim();
+            return line.Length > 200 ? line.Substring(0, 200) : line;
+        }
+
+        private void SetRuleTitle(FilterRule rule, string clean)
+        {
+            var existing = FindAdjacentTitleComment(rule);
+            if (clean.Length == 0)
+            {
+                if (existing != null)
+                {
+                    _document.Nodes.Remove(existing);
+                }
+
+                rule.Title = string.Empty;
+                return;
+            }
+
+            var formatted = "# " + clean;
+            if (existing != null)
+            {
+                existing.Lines[0] = formatted;
+            }
+            else
+            {
+                _document.Nodes.Insert(_document.Nodes.IndexOf(rule), new CommentNode { Lines = { formatted } });
+            }
+
+            rule.Title = clean;
+        }
+
         // ==================== 列表 / 预览 ====================
 
         private void AfterDocumentReplaced()
         {
+            _refreshTimer.Stop();
+            _coalesceUndoTimer.Stop();
             _undo.Clear();
             _redo.Clear();
             _coalesceRule = null;
+            _savedText = FilterWriter.Write(_document, false);
+            _document.IsDirty = false;
+            FilterWriter.UpdateLineNumbers(_document);
+
             RebuildEntries();
             RebuildPreview();
             Validate();
+            if (_appearanceTargetsInitialized)
+            {
+                RefreshAppearanceTargets();
+            }
+
             RaisePropertyChanged(nameof(WindowTitle), nameof(FilePathText), nameof(FilePathShortText), nameof(FileName),
                 nameof(RuleCount), nameof(RuleListHeader), nameof(IsDirty), nameof(StatusText), nameof(EncodingText),
-                nameof(NewLineText), nameof(CanUndo), nameof(CanRedo), nameof(ToggleDisableLabel));
+                nameof(NewLineText), nameof(CanUndo), nameof(CanRedo), nameof(ToggleDisableLabel), nameof(RuleTitleText));
             RaiseCommandStates();
         }
 
@@ -44,6 +116,7 @@ namespace Poe2FilterEditor.ViewModels
             segments.Add(current);
 
             var nodes = _document.Nodes;
+            var titleCounts = new Dictionary<string, int>(StringComparer.Ordinal);
             for (var i = 0; i < nodes.Count; i++)
             {
                 switch (nodes[i])
@@ -59,9 +132,20 @@ namespace Poe2FilterEditor.ViewModels
                             continue;
                         }
 
+                        var shortTitle = ShortenSectionTitle(comment);
+                        var sameTitleIndex = titleCounts.TryGetValue(shortTitle, out var seen) ? seen : 0;
+                        titleCounts[shortTitle] = sameTitleIndex + 1;
+                        var key = $"{shortTitle}#{sameTitleIndex}";
+                        var legacyCollapsed = _legacyCollapsedLines.Contains(comment.LineNumber);
+                        if (legacyCollapsed)
+                        {
+                            _collapsedSections.Add(key);
+                        }
+
                         var sec = new SectionEntry(ShortenSectionTitle(comment), comment.LineNumber)
                         {
-                            IsExpanded = !_collapsedSections.Contains(comment.LineNumber)
+                            SectionKey = key,
+                            IsExpanded = !_collapsedSections.Contains(key)
                         };
                         allSections.Add(sec);
                         current = new RuleSegment { Section = sec };
@@ -74,6 +158,14 @@ namespace Poe2FilterEditor.ViewModels
                 }
             }
 
+            if (_legacyCollapsedLines.Count > 0)
+            {
+                _legacyCollapsedLines.Clear();
+                Settings.CollapsedSectionLines = new List<int>();
+                Settings.CollapsedSectionKeys = _collapsedSections.ToList();
+                SaveSettings();
+            }
+
             return segments;
         }
 
@@ -83,51 +175,75 @@ namespace Poe2FilterEditor.ViewModels
             return text.Length > 110 ? text.Substring(0, 110) + "…" : text;
         }
 
+        private static string ShortTitleOf(FilterRule rule, string title) =>
+            title.Length > 60 ? title.Substring(0, 60) + "…" : title;
+
         private string ShortTitleOf(FilterRule rule)
         {
-            var index = _document.Nodes.IndexOf(rule);
-            for (var i = index - 1; i >= 0; i--)
-            {
-                switch (_document.Nodes[i])
-                {
-                    case BlankNode:
-                        continue;
-                    case CommentNode comment:
-                    {
-                        var line = comment.Lines.LastOrDefault(l =>
-                        {
-                            var t = l.TrimStart('#').Trim();
-                            return t.Length > 0 && !t.All(ch => ch is '=' or '-' or '*');
-                        });
-                        var text = line?.TrimStart('#').Trim() ?? string.Empty;
-                        if (text.Length > 60)
-                        {
-                            text = text.Substring(0, 60) + "…";
-                        }
+            var title = GetRuleTitle(rule);
+            return title.Length > 60 ? title.Substring(0, 60) + "…" : title;
+        }
 
-                        return text;
+        private bool MatchesQuery(FilterRule rule, string title, string sectionTitle, string query)
+        {
+            if (title.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || sectionTitle.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || (rule.HeaderComment?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))
+            {
+                return true;
+            }
+
+            foreach (var condition in rule.Conditions)
+            {
+                if (condition.Keyword.Contains(query, StringComparison.OrdinalIgnoreCase)
+                    || FilterCatalog.ChineseOfCondition(condition.Keyword).Contains(query, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                foreach (var value in condition.Values)
+                {
+                    if (value.Contains(query, StringComparison.OrdinalIgnoreCase)
+                        || Database.ChineseClassName(value).Contains(query, StringComparison.OrdinalIgnoreCase)
+                        || Database.Lookup(value).NameCn.Contains(query, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
                     }
-                    default:
-                        return string.Empty;
                 }
             }
 
-            return string.Empty;
+            foreach (var action in rule.Actions)
+            {
+                if (action.Keyword.Contains(query, StringComparison.OrdinalIgnoreCase)
+                    || FilterCatalog.ChineseOfAction(action.Keyword).Contains(query, StringComparison.OrdinalIgnoreCase)
+                    || action.Args.Any(a => a.Contains(query, StringComparison.OrdinalIgnoreCase)))
+                {
+                    return true;
+                }
+            }
+
+            return rule.EffectiveExtraStatements().Any(e => e.Contains(query, StringComparison.OrdinalIgnoreCase));
         }
 
-        private void RebuildEntries(int? preferredRuleOrdinal = null)
+        private void RebuildEntries(int? preferredRuleOrdinal = null, FilterRule? preferredModel = null)
         {
+            FilterWriter.UpdateLineNumbers(_document);
             var previousModel = SelectedRule?.Model;
-            var ordinal = preferredRuleOrdinal ?? (previousModel != null ? _document.Rules.ToList().IndexOf(previousModel) : -1);
             var query = SearchText.Trim();
             var searching = query.Length > 0;
+
+            if (preferredModel == null && preferredRuleOrdinal is >= 0)
+            {
+                preferredModel = _document.Rules.ElementAtOrDefault(preferredRuleOrdinal.Value);
+            }
 
             Entries.Clear();
             var segments = BuildSegments(out _);
 
             foreach (var seg in segments)
             {
-                if (seg.Rules.Count == 0 && seg.Section == null)
+                // 没有规则的纯装饰注释/文件头注释块不在左栏生成「0 条」空分组（原文仍保留在文档与预览中）。
+                if (seg.Rules.Count == 0)
                 {
                     continue;
                 }
@@ -139,56 +255,61 @@ namespace Poe2FilterEditor.ViewModels
                 }
 
                 var sectionTitle = seg.Section?.Title ?? string.Empty;
-                foreach (var (rule, title) in seg.Rules)
+                foreach (var (rule, rawTitle) in seg.Rules)
                 {
+                    if (searching && !MatchesQuery(rule, rawTitle, sectionTitle, query))
+                    {
+                        continue;
+                    }
+
+                    if (!searching && seg.Section != null && !seg.Section.IsExpanded)
+                    {
+                        continue;
+                    }
+
                     var vm = new RuleViewModel(rule, Database, Settings.ShowChineseNames)
                     {
-                        Title = title,
+                        Title = ShortTitleOf(rule, rawTitle),
                         SectionTitle = sectionTitle,
                         BeforeEdit = coalesce => PushUndo(coalesce)
                     };
                     vm.SetFilePath(_document.FilePath);
                     vm.SetSoundRoot(Settings.SoundRootDirectory);
                     vm.Changed += OnRuleChanged;
-
-                    if (searching)
-                    {
-                        var matches = vm.Headline.Contains(query, StringComparison.OrdinalIgnoreCase)
-                            || vm.Subline.Contains(query, StringComparison.OrdinalIgnoreCase)
-                            || vm.Title.Contains(query, StringComparison.OrdinalIgnoreCase)
-                            || sectionTitle.Contains(query, StringComparison.OrdinalIgnoreCase)
-                            || (rule.HeaderComment?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
-                            || rule.Conditions.SelectMany(c => c.Values).Any(v => v.Contains(query, StringComparison.OrdinalIgnoreCase));
-                        if (!matches)
-                        {
-                            continue;
-                        }
-                    }
-                    else if (seg.Section != null && !seg.Section.IsExpanded)
-                    {
-                        continue;
-                    }
-
                     Entries.Add(vm);
                 }
             }
 
-            // 恢复选中：优先同一模型引用；重解析（Undo/Redo）后按原规则序号恢复，避免跳回第一条规则
+            // 恢复选中：优先同一模型引用，其次指定的目标规则，再次距离目标全文档序号最近的可见规则。
             var ruleVms = Entries.OfType<RuleViewModel>().ToList();
+            var ruleIndexByModel = new Dictionary<FilterRule, int>();
+            var idx = 0;
+            foreach (var r in _document.Rules)
+            {
+                ruleIndexByModel[r] = idx++;
+            }
+
             RuleViewModel? restored = previousModel == null
                 ? null
                 : ruleVms.FirstOrDefault(v => ReferenceEquals(v.Model, previousModel));
 
-            if (restored == null && ordinal >= 0 && ruleVms.Count > 0)
+            if (restored == null && preferredModel != null)
             {
-                restored = ruleVms[Math.Min(ordinal, ruleVms.Count - 1)];
+                restored = ruleVms.FirstOrDefault(v => ReferenceEquals(v.Model, preferredModel));
+                if (restored == null && ruleVms.Count > 0 && ruleIndexByModel.TryGetValue(preferredModel, out var targetIndex))
+                {
+                    restored = ruleVms
+                        .OrderBy(v => Math.Abs(ruleIndexByModel[v.Model] - targetIndex))
+                        .ThenBy(v => ruleIndexByModel[v.Model])
+                        .First();
+                }
             }
 
             restored ??= ruleVms.FirstOrDefault();
             _selectedEntry = restored;
 
             RaisePropertyChanged(nameof(SelectedEntry), nameof(SelectedRule), nameof(HasSelection),
-                nameof(SelectionTitle), nameof(RuleCount), nameof(RuleListHeader), nameof(ToggleDisableLabel));
+                nameof(SelectionTitle), nameof(RuleTitleText), nameof(RuleCount), nameof(RuleListHeader), nameof(ToggleDisableLabel));
             RaiseCommandStates();
         }
 
@@ -200,18 +321,18 @@ namespace Poe2FilterEditor.ViewModels
                 return;
             }
 
-            if (_collapsedSections.Contains(section.LineNumber))
+            if (_collapsedSections.Contains(section.SectionKey))
             {
-                _collapsedSections.Remove(section.LineNumber);
+                _collapsedSections.Remove(section.SectionKey);
             }
             else
             {
-                _collapsedSections.Add(section.LineNumber);
+                _collapsedSections.Add(section.SectionKey);
             }
 
-            Settings.CollapsedSectionLines = _collapsedSections.ToList();
-            SettingsService.Save(Settings);
-            RebuildEntries();
+            Settings.CollapsedSectionKeys = _collapsedSections.ToList();
+            SaveSettings();
+            RebuildEntries(preferredModel: SelectedRule?.Model);
             RebuildPreview();
         }
 
@@ -252,10 +373,24 @@ namespace Poe2FilterEditor.ViewModels
                 }
             }
 
-            PreviewBlocks.Clear();
-            foreach (var block in blocks)
+            // 原位更新预览块而不是 Clear/Add 重建全部容器，避免编辑时预览滚动位置跳回顶部/选中行。
+            for (var i = 0; i < blocks.Count; i++)
             {
-                PreviewBlocks.Add(block);
+                if (i < PreviewBlocks.Count)
+                {
+                    var existing = PreviewBlocks[i];
+                    var next = blocks[i];
+                    existing.UpdateContent(next.Text, next.Rule, next.IsComment);
+                }
+                else
+                {
+                    PreviewBlocks.Add(blocks[i]);
+                }
+            }
+
+            while (PreviewBlocks.Count > blocks.Count)
+            {
+                PreviewBlocks.RemoveAt(PreviewBlocks.Count - 1);
             }
 
             PreviewText = FilterWriter.Write(_document, false);
@@ -263,6 +398,7 @@ namespace Poe2FilterEditor.ViewModels
 
             var target = SelectedRule == null ? null : PreviewBlocks.FirstOrDefault(b => ReferenceEquals(b.Rule, SelectedRule));
             SetSelectedBlock(target);
+            SyncDirtyState();
         }
 
         private void SetSelectedBlock(PreviewBlockViewModel? block)
@@ -288,8 +424,8 @@ namespace Poe2FilterEditor.ViewModels
 
         private void OnRuleChanged(object? sender, EventArgs e)
         {
-            _document.IsDirty = true;
-            RaisePropertyChanged(nameof(IsDirty), nameof(WindowTitle), nameof(SelectionTitle), nameof(ToggleDisableLabel));
+            SyncDirtyState();
+            RaisePropertyChanged(nameof(SelectionTitle), nameof(ToggleDisableLabel));
             ScheduleRefresh();
         }
 
@@ -301,6 +437,7 @@ namespace Poe2FilterEditor.ViewModels
 
         private void Validate()
         {
+            FilterWriter.UpdateLineNumbers(_document);
             Issues.Clear();
             var issues = ValidationService.Validate(_document, Database, Settings.SoundRootDirectory);
             foreach (var issue in issues)
@@ -330,7 +467,7 @@ namespace Poe2FilterEditor.ViewModels
             RaisePropertyChanged(nameof(IssueSummaryText));
         }
 
-        /// <summary>单击问题即定位：若规则被搜索或折叠隐藏则自动展开/清搜索，并切到相关页签。</summary>
+        /// <summary>单击问题即定位：若规则被搜索或折叠隐藏则只清除搜索/展开目标所在分组，并切到相关页签。</summary>
         public void SelectIssue(ValidationIssue? issue)
         {
             if (issue?.Rule == null)
@@ -347,10 +484,19 @@ namespace Poe2FilterEditor.ViewModels
 
             if (vm == null)
             {
-                // 可能在折叠分组里：临时展开全部分组定位
-                _collapsedSections.Clear();
-                Settings.CollapsedSectionLines = new List<int>();
-                RebuildEntries();
+                // 只展开目标所在分组，保留其它分组的折叠状态。
+                var segments = BuildSegments(out _);
+                foreach (var seg in segments)
+                {
+                    if (seg.Section != null && seg.Rules.Any(r => ReferenceEquals(r.Rule, issue.Rule)))
+                    {
+                        _collapsedSections.Remove(seg.Section.SectionKey);
+                    }
+                }
+
+                Settings.CollapsedSectionKeys = _collapsedSections.ToList();
+                SaveSettings();
+                RebuildEntries(preferredModel: issue.Rule);
                 RebuildPreview();
                 vm = Entries.OfType<RuleViewModel>().FirstOrDefault(v => ReferenceEquals(v.Model, issue.Rule));
             }
@@ -396,7 +542,6 @@ namespace Poe2FilterEditor.ViewModels
         {
             PushUndo(false);
 
-            // 默认以「注释停用草稿」插入，避免无条件 Show 在玩家填完物品前就截胡下方全部掉落
             var rule = new FilterRule { IsShow = true, IsDisabled = true, OriginallyDisabled = false };
             rule.GetOrCreateAction("SetBorderColor").Args.AddRange(new[] { "200", "200", "200", "255" });
             rule.GetOrCreateAction("SetTextColor").Args.AddRange(new[] { "255", "255", "255", "255" });
@@ -404,21 +549,24 @@ namespace Poe2FilterEditor.ViewModels
             rule.MarkModified();
 
             var insertAt = SelectedRule == null ? _document.Nodes.Count : _document.Nodes.IndexOf(SelectedRule.Model) + 1;
-            if (insertAt > 0 && _document.Nodes[insertAt - 1] is not BlankNode)
+            var nodes = new List<FilterNode>();
+            if (insertAt > 0 && insertAt <= _document.Nodes.Count && _document.Nodes[insertAt - 1] is not BlankNode)
             {
-                _document.Nodes.Insert(insertAt, new BlankNode { Count = 1 });
-                insertAt++;
+                nodes.Add(new BlankNode { Count = 1 });
             }
 
-            _document.Nodes.Insert(insertAt, rule);
-            _document.Nodes.Insert(insertAt, new CommentNode { Lines = { "# 新建规则草稿" }, LineNumber = rule.LineNumber });
-            _document.IsDirty = true;
+            nodes.Add(new CommentNode { Lines = { "# 新建规则草稿" } });
+            nodes.Add(rule);
+            _document.Nodes.InsertRange(insertAt, nodes);
+            FilterWriter.UpdateLineNumbers(_document);
+            SyncDirtyState();
+
             if (!string.IsNullOrWhiteSpace(SearchText))
             {
                 SearchText = string.Empty;
             }
 
-            RebuildEntries();
+            RebuildEntries(preferredModel: rule);
             var vm = Entries.OfType<RuleViewModel>().FirstOrDefault(v => ReferenceEquals(v.Model, rule));
             if (vm != null)
             {
@@ -432,6 +580,7 @@ namespace Poe2FilterEditor.ViewModels
 
         private void DuplicateRule()
         {
+            CommitPendingEdits?.Invoke();
             var source = SelectedRule?.Model;
             if (source == null)
             {
@@ -439,27 +588,29 @@ namespace Poe2FilterEditor.ViewModels
             }
 
             PushUndo(false);
-
-            var copy = new FilterRule { IsShow = source.IsShow, IsDisabled = source.IsDisabled, Title = source.Title };
-            foreach (var condition in source.Conditions)
-            {
-                copy.Conditions.Add(condition.Clone());
-            }
-
-            foreach (var action in source.Actions)
-            {
-                copy.Actions.Add(action.Clone());
-            }
-
-            copy.ExtraLines.AddRange(source.ExtraLines);
-            copy.MarkModified();
+            var copy = source.Clone(modified: true);
+            var sourceTitleComment = FindAdjacentTitleComment(source);
+            var sourceTitleLine = sourceTitleComment?.Lines[0];
 
             var insertAt = _document.Nodes.IndexOf(source) + 1;
-            _document.Nodes.Insert(insertAt, new BlankNode { Count = 1 });
-            _document.Nodes.Insert(insertAt + 1, copy);
-            _document.IsDirty = true;
+            var nextIsBlank = insertAt < _document.Nodes.Count && _document.Nodes[insertAt] is BlankNode;
+            var block = new List<FilterNode> { new BlankNode { Count = 1 } };
+            if (!string.IsNullOrEmpty(sourceTitleLine))
+            {
+                block.Add(new CommentNode { Lines = { sourceTitleLine } });
+            }
 
-            RebuildEntries();
+            block.Add(copy);
+            if (!nextIsBlank)
+            {
+                block.Add(new BlankNode { Count = 1 });
+            }
+
+            _document.Nodes.InsertRange(insertAt, block);
+            FilterWriter.UpdateLineNumbers(_document);
+            SyncDirtyState();
+
+            RebuildEntries(preferredModel: copy);
             var vm = Entries.OfType<RuleViewModel>().FirstOrDefault(v => ReferenceEquals(v.Model, copy));
             if (vm != null)
             {
@@ -468,26 +619,31 @@ namespace Poe2FilterEditor.ViewModels
 
             RebuildPreview();
             Validate();
-            StatusMessage = "已复制规则";
+            StatusMessage = "已复制规则（含标题注释）";
         }
 
         private void DeleteRule()
         {
+            CommitPendingEdits?.Invoke();
             var rule = SelectedRule?.Model;
             if (rule == null)
             {
                 return;
             }
 
-            var ordinal = _document.Rules.ToList().IndexOf(rule);
-            PushUndo(false);
+            var allRules = _document.Rules.ToList();
+            var ordinal = allRules.IndexOf(rule);
+            var targetAfterDelete = ordinal > 0
+                ? allRules[ordinal - 1]
+                : allRules.Count > 1 ? allRules[1] : null;
 
-            // 只带走这条规则自己的标题行，保留上方的分组注释（例如「# 通货」）
+            PushUndo(false);
             TakeTitleLine(rule);
             _document.Nodes.Remove(rule);
-            _document.IsDirty = true;
+            FilterWriter.UpdateLineNumbers(_document);
+            SyncDirtyState();
 
-            RebuildEntries(Math.Max(0, ordinal - 1));
+            RebuildEntries(preferredModel: targetAfterDelete);
             RebuildPreview();
             Validate();
             StatusMessage = "已删除规则（可按 Ctrl+Z 撤销）";
@@ -495,6 +651,7 @@ namespace Poe2FilterEditor.ViewModels
 
         private void MoveRule(int direction)
         {
+            CommitPendingEdits?.Invoke();
             var rule = SelectedRule?.Model;
             if (rule == null)
             {
@@ -521,14 +678,16 @@ namespace Poe2FilterEditor.ViewModels
             InsertTitleLine(_document.Nodes.IndexOf(rule), title);
             InsertTitleLine(_document.Nodes.IndexOf(neighbourRule), neighbourTitle);
 
-            _document.IsDirty = true;
-            RebuildEntries();
+            FilterWriter.UpdateLineNumbers(_document);
+            SyncDirtyState();
+            RebuildEntries(preferredModel: rule);
             RebuildPreview();
             Validate();
         }
 
         private void MoveRuleToEdge(bool toTop)
         {
+            CommitPendingEdits?.Invoke();
             var rule = SelectedRule?.Model;
             if (rule == null)
             {
@@ -558,37 +717,34 @@ namespace Poe2FilterEditor.ViewModels
             }
 
             _document.Nodes.Insert(insertAt, rule);
-            InsertTitleLine(insertAt, title);
-            _document.IsDirty = true;
+            InsertTitleLine(_document.Nodes.IndexOf(rule), title);
+            FilterWriter.UpdateLineNumbers(_document);
+            SyncDirtyState();
 
-            RebuildEntries();
+            RebuildEntries(preferredModel: rule);
             RebuildPreview();
             Validate();
             StatusMessage = toTop ? "已移到所有规则最前面（最高优先级，注意首条命中机制）" : "已移到所有规则最后面";
         }
 
+        /// <summary>只取紧邻规则的「单行标题注释」；多行分组说明绝不拆行搬走。</summary>
         private string? TakeTitleLine(FilterRule rule)
         {
             var nodes = _document.Nodes;
             var index = nodes.IndexOf(rule);
-            if (index <= 0 || nodes[index - 1] is not CommentNode comment || comment.Lines.Count == 0)
+            if (index <= 0 || nodes[index - 1] is not CommentNode comment || comment.Lines.Count != 1)
             {
                 return null;
             }
 
-            var line = comment.Lines[^1];
+            var line = comment.Lines[0];
             var text = line.TrimStart('#').Trim();
             if (text.Length == 0 || text.All(ch => ch == '=' || ch == '-' || ch == '*'))
             {
                 return null;
             }
 
-            comment.Lines.RemoveAt(comment.Lines.Count - 1);
-            if (comment.Lines.Count == 0)
-            {
-                nodes.RemoveAt(index - 1);
-            }
-
+            nodes.RemoveAt(index - 1);
             return line;
         }
 
@@ -709,6 +865,19 @@ namespace Poe2FilterEditor.ViewModels
 
         public void RemoveClassFromSelected(string nameEn) => SelectedRule?.RemoveClass(nameEn);
 
+        public void RemoveExtraLineFromSelected(int index)
+        {
+            if (SelectedRule == null)
+            {
+                return;
+            }
+
+            SelectedRule.RemoveExtraLine(index);
+            RebuildPreview();
+            Validate();
+            StatusMessage = "已移除选中的原始行（可按 Ctrl+Z 撤销）";
+        }
+
         private void AddCustomCondition()
         {
             if (SelectedRule == null)
@@ -716,7 +885,7 @@ namespace Poe2FilterEditor.ViewModels
                 return;
             }
 
-            if (SelectedRule.TryAddConditionLine(NewConditionLine, out var message))
+            if (SelectedRule.TryAddLine(NewConditionLine, AllowUnknownConditionLine, out var message))
             {
                 NewConditionLine = string.Empty;
                 RebuildPreview();
@@ -755,17 +924,32 @@ namespace Poe2FilterEditor.ViewModels
 
         public void RefreshAppearanceTargets()
         {
-            var previouslyChecked = _allAppearanceTargets.Where(t => t.IsChecked).Select(t => t.Rule.Model).ToHashSet();
+            _appearanceTargetsInitialized = true;
+            var previouslyChecked = _allAppearanceTargets
+                .Where(t => t.IsChecked)
+                .Select(t => t.Rule.Model)
+                .ToHashSet();
             _allAppearanceTargets.Clear();
+
             var sourceModel = SelectedRule?.Model;
-            foreach (var ruleVm in Entries.OfType<RuleViewModel>())
+            var vmByModel = Entries.OfType<RuleViewModel>()
+                .GroupBy(v => v.Model)
+                .ToDictionary(g => g.Key, g => g.First());
+
+            // 面向全文档规则，不因左栏搜索或分组折叠而漏掉目标规则。
+            foreach (var rule in _document.Rules)
             {
-                if (ReferenceEquals(ruleVm.Model, sourceModel))
+                if (ReferenceEquals(rule, sourceModel))
                 {
                     continue;
                 }
 
-                _allAppearanceTargets.Add(new AppearanceTargetItem(ruleVm) { IsChecked = previouslyChecked.Contains(ruleVm.Model) });
+                if (!vmByModel.TryGetValue(rule, out var ruleVm))
+                {
+                    ruleVm = new RuleViewModel(rule, Database, Settings.ShowChineseNames);
+                }
+
+                _allAppearanceTargets.Add(new AppearanceTargetItem(ruleVm) { IsChecked = previouslyChecked.Contains(rule) });
             }
 
             RefreshFilteredAppearanceTargets();
@@ -780,7 +964,8 @@ namespace Poe2FilterEditor.ViewModels
             {
                 if (q.Length > 0
                     && !item.Headline.Contains(q, StringComparison.OrdinalIgnoreCase)
-                    && !item.Subline.Contains(q, StringComparison.OrdinalIgnoreCase))
+                    && !item.Subline.Contains(q, StringComparison.OrdinalIgnoreCase)
+                    && !(item.Rule.Model.HeaderComment?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false))
                 {
                     continue;
                 }
@@ -804,13 +989,17 @@ namespace Poe2FilterEditor.ViewModels
 
         private void ApplyAppearanceToTargets()
         {
+            CommitPendingEdits?.Invoke();
             var source = SelectedRule?.Model;
             if (source == null)
             {
                 return;
             }
 
-            var targets = _allAppearanceTargets.Where(t => t.IsChecked).Select(t => t.Rule.Model).ToList();
+            var targets = _allAppearanceTargets
+                .Where(t => t.IsChecked && !ReferenceEquals(t.Rule.Model, source))
+                .Select(t => t.Rule.Model)
+                .ToList();
             if (targets.Count == 0)
             {
                 AppearanceCopyStatus = "请先勾选要应用外观的规则（可用上方搜索筛选）。";
@@ -826,16 +1015,15 @@ namespace Poe2FilterEditor.ViewModels
                     var sourceAction = source.GetAction(keyword);
                     if (sourceAction != null)
                     {
-                        target.Actions.Add(sourceAction.Clone());
+                        target.AddAction(sourceAction.Clone());
                     }
                 }
 
                 target.MarkModified();
             }
 
-            _document.IsDirty = true;
-            var ordinal = _document.Rules.ToList().IndexOf(source);
-            RebuildEntries(ordinal);
+            SyncDirtyState();
+            RebuildEntries(preferredModel: source);
             RebuildPreview();
             Validate();
             RefreshAppearanceTargets();
@@ -885,6 +1073,7 @@ namespace Poe2FilterEditor.ViewModels
 
         private void Undo()
         {
+            CommitPendingEdits?.Invoke();
             if (_undo.Count == 0)
             {
                 return;
@@ -901,6 +1090,7 @@ namespace Poe2FilterEditor.ViewModels
 
         private void Redo()
         {
+            CommitPendingEdits?.Invoke();
             if (_redo.Count == 0)
             {
                 return;
@@ -917,19 +1107,23 @@ namespace Poe2FilterEditor.ViewModels
 
         private void ApplyText(string text)
         {
-            // 重解析前先记录当前选中规则序号，重解析后按序号恢复（而非引用比较失败回第一条）
             var selectedOrdinal = SelectedRule != null ? _document.Rules.ToList().IndexOf(SelectedRule.Model) : -1;
             var document = FilterParser.Parse(text, _document.FilePath);
             document.HasBom = _document.HasBom;
             document.Encoding = _document.Encoding;
             document.NewLine = _document.NewLine;
-            document.IsDirty = true;
+            document.IsDirty = !string.Equals(text, _savedText, StringComparison.Ordinal);
             _document = document;
 
             RebuildEntries(selectedOrdinal >= 0 ? selectedOrdinal : null);
             RebuildPreview();
             Validate();
-            RaisePropertyChanged(nameof(CanUndo), nameof(CanRedo), nameof(IsDirty), nameof(WindowTitle));
+            if (_appearanceTargetsInitialized)
+            {
+                RefreshAppearanceTargets();
+            }
+
+            RaisePropertyChanged(nameof(CanUndo), nameof(CanRedo), nameof(IsDirty), nameof(WindowTitle), nameof(StatusText));
             RaiseCommandStates();
         }
 

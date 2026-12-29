@@ -22,7 +22,16 @@ namespace Poe2FilterEditor.Views
             "深棕底", "近黑底", "暗金", "亮金", "暗红底", "砖红", "翠绿底", "藏青底"
         };
 
+        private static readonly SolidColorBrush ErrorBorderBrush = CreateErrorBrush();
+        private readonly Brush _defaultInputBorderBrush;
         private bool _syncing;
+
+        private static SolidColorBrush CreateErrorBrush()
+        {
+            var brush = new SolidColorBrush(Color.FromRgb(0xE0, 0x64, 0x5A));
+            brush.Freeze();
+            return brush;
+        }
 
         public ColorPickerWindow(string title, FilterColor initial)
         {
@@ -31,6 +40,7 @@ namespace Poe2FilterEditor.Views
 
             HeaderText.Text = title;
             Title = title;
+            _defaultInputBorderBrush = HexBox.BorderBrush;
 
             BuildPresets();
             ApplyColor(initial, updateHex: true);
@@ -89,6 +99,7 @@ namespace Poe2FilterEditor.Views
                 }
 
                 SelectedColor = color;
+                HexBox.BorderBrush = _defaultInputBorderBrush;
             }
             finally
             {
@@ -108,64 +119,129 @@ namespace Poe2FilterEditor.Views
             ApplyColor(new FilterColor((byte)RSlider.Value, (byte)GSlider.Value, (byte)BSlider.Value, (byte)ASlider.Value), true);
         }
 
-        private void OnChannelLostFocus(object sender, RoutedEventArgs e) => TryApplyChannels();
+        private void OnChannelLostFocus(object sender, RoutedEventArgs e)
+        {
+            // 点击「确定」按钮时不在这里回退非法值，留给 OnConfirm 拦截并提示，避免静默关窗丢修改。
+            if (Keyboard.FocusedElement is Button)
+            {
+                return;
+            }
+
+            TryApplyChannels(revertOnFailure: true);
+        }
 
         private void OnChannelKeyDown(object sender, KeyEventArgs e)
         {
             if (e.Key == Key.Enter)
             {
-                TryApplyChannels();
+                TryApplyChannels(revertOnFailure: false);
                 e.Handled = true;
             }
         }
 
-        private void TryApplyChannels()
+        private bool TryApplyChannels(bool revertOnFailure)
         {
             if (_syncing)
             {
-                return;
+                return true;
             }
 
             if (byte.TryParse(RValue.Text, out var r) && byte.TryParse(GValue.Text, out var g)
                 && byte.TryParse(BValue.Text, out var b) && byte.TryParse(AValue.Text, out var a))
             {
                 ApplyColor(new FilterColor(r, g, b, a), true);
+                return true;
             }
-            else
+
+            if (revertOnFailure)
             {
                 ApplyColor(SelectedColor, true);
             }
+
+            return false;
         }
 
-        private void OnHexLostFocus(object sender, RoutedEventArgs e) => TryApplyHex();
+        private void OnHexLostFocus(object sender, RoutedEventArgs e)
+        {
+            if (Keyboard.FocusedElement is Button)
+            {
+                return;
+            }
+
+            TryApplyHex(revertOnFailure: true);
+        }
 
         private void OnHexKeyDown(object sender, KeyEventArgs e)
         {
             if (e.Key == Key.Enter)
             {
-                TryApplyHex();
+                // 回车只应用颜色并保留窗口，让用户检查预览后再决定是否点「确定」。
+                TryApplyHexInput();
+                e.Handled = true;
             }
         }
 
-        private void TryApplyHex()
+        private bool TryApplyHex(bool revertOnFailure)
         {
+            if (_syncing)
+            {
+                return true;
+            }
+
             if (FilterColor.TryParse(HexBox.Text, out var color))
             {
                 ApplyColor(color, updateHex: false);
                 HexBox.Text = color.ToHexText();
+                return true;
             }
-            else
+
+            HexBox.BorderBrush = ErrorBorderBrush;
+            if (revertOnFailure)
             {
                 HexBox.Text = SelectedColor.ToHexText();
+                HexBox.BorderBrush = _defaultInputBorderBrush;
             }
+
+            return false;
         }
 
         private void OnConfirm(object sender, RoutedEventArgs e)
         {
-            TryApplyChannels();
-            SelectedColor = new FilterColor((byte)RSlider.Value, (byte)GSlider.Value, (byte)BSlider.Value, (byte)ASlider.Value);
-            DialogResult = true;
+            if (TryConfirm(out var errorMessage))
+            {
+                DialogResult = true;
+            }
+            else if (errorMessage != null)
+            {
+                Poe2FilterEditor.Services.UserPromptService.Show(this, errorMessage, "颜色输入无效", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
+
+        /// <summary>纯校验并更新 SelectedColor（不弹窗、不改 DialogResult），供确定按钮与自动化测试调用。</summary>
+        internal bool TryConfirm(out string? errorMessage)
+        {
+            // 先处理 HEX（若改过），再校验通道；否则旧通道文本会把刚输入的 HEX 覆盖回去。
+            if (!HexBox.Text.Trim().Equals(SelectedColor.ToHexText(), System.StringComparison.OrdinalIgnoreCase))
+            {
+                if (!TryApplyHex(revertOnFailure: false))
+                {
+                    errorMessage = "HEX 颜色格式无效。支持 #RRGGBB（如 #FF7800）或 #AARRGGBB。";
+                    return false;
+                }
+            }
+
+            if (!TryApplyChannels(revertOnFailure: false))
+            {
+                errorMessage = "R/G/B/A 通道必须是 0~255 的整数，请修正后再点确定。";
+                return false;
+            }
+
+            errorMessage = null;
+            SelectedColor = new FilterColor((byte)RSlider.Value, (byte)GSlider.Value, (byte)BSlider.Value, (byte)ASlider.Value);
+            return true;
+        }
+
+        internal bool TryApplyHexInput() => TryApplyHex(revertOnFailure: false);
 
         private void OnCancel(object sender, RoutedEventArgs e) => DialogResult = false;
     }

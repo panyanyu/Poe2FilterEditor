@@ -17,6 +17,8 @@ namespace Poe2FilterEditor.ViewModels
         private string? _volumeDraft;
         private string? _builtinSoundIdDraft;
         private bool _hasBuiltinSoundIdError;
+        private string? _builtinSoundVolumeDraft;
+        private bool _hasBuiltinSoundVolumeError;
 
         // ==================== 外观 ====================
 
@@ -66,13 +68,24 @@ namespace Poe2FilterEditor.ViewModels
 
         public Brush TextColorBrush => TextColor.ToBrush();
 
-        public Brush PreviewBorderBrush => HasBorderColor ? BorderColor.ToBrush() : new SolidColorBrush(Color.FromRgb(0x3A, 0x33, 0x2B));
+        private static readonly Brush DefaultPreviewBorderBrush = CreateFrozenBrush(Color.FromRgb(0x3A, 0x33, 0x2B));
+        private static readonly Brush DefaultPreviewBackgroundBrush = CreateFrozenBrush(Color.FromArgb(0xCC, 0x14, 0x11, 0x10));
+        private static readonly Brush DefaultPreviewTextBrush = CreateFrozenBrush(Color.FromRgb(0xE8, 0xE2, 0xD6));
+
+        private static Brush CreateFrozenBrush(Color color)
+        {
+            var brush = new SolidColorBrush(color);
+            brush.Freeze();
+            return brush;
+        }
+
+        public Brush PreviewBorderBrush => HasBorderColor ? BorderColor.ToBrush() : DefaultPreviewBorderBrush;
 
         public Brush PreviewBackgroundBrush => HasBackgroundColor
             ? BackgroundColor.ToBrush()
-            : new SolidColorBrush(Color.FromArgb(0xCC, 0x14, 0x11, 0x10));
+            : DefaultPreviewBackgroundBrush;
 
-        public Brush PreviewTextBrush => HasTextColor ? TextColor.ToBrush() : new SolidColorBrush(Color.FromRgb(0xE8, 0xE2, 0xD6));
+        public Brush PreviewTextBrush => HasTextColor ? TextColor.ToBrush() : DefaultPreviewTextBrush;
 
         /// <summary>地面标签预览文字：取一个物品/类别名（地面标签不会显示过滤器类别元数据）。</summary>
         public string PreviewGroundText =>
@@ -128,7 +141,7 @@ namespace Poe2FilterEditor.ViewModels
                 {
                     // 不回写也不强改用户正在输入的文本，只标红提示，便于继续修改
                     _hasFontSizeError = true;
-                    RaisePropertyChanged(nameof(HasFontSizeError), nameof(FontSizeText), nameof(PreviewFontSize));
+                    RaisePropertyChanged(nameof(HasFontSizeError), nameof(FontSizeText), nameof(PreviewFontSize), nameof(HasInvalidEditorInput));
                     return;
                 }
 
@@ -333,7 +346,7 @@ namespace Poe2FilterEditor.ViewModels
                     {
                         action.Args.Clear();
                         action.Args.Add("1");
-                        action.Args.Add("100");
+                        action.Args.Add("50");
                     }
                 }
                 else
@@ -344,7 +357,10 @@ namespace Poe2FilterEditor.ViewModels
                 Model.MarkModified();
                 _builtinSoundIdDraft = null;
                 _hasBuiltinSoundIdError = false;
+                _builtinSoundVolumeDraft = null;
+                _hasBuiltinSoundVolumeError = false;
                 RaisePropertyChanged(nameof(HasBuiltinSound), nameof(BuiltinSoundId), nameof(BuiltinSoundVolume),
+                    nameof(HasBuiltinSoundVolumeError),
                     nameof(HasBuiltinSoundIdError), nameof(HasSound), nameof(SoundStatus), nameof(HasSoundIndicator));
                 OnChanged();
             }
@@ -357,10 +373,10 @@ namespace Poe2FilterEditor.ViewModels
             {
                 value ??= string.Empty;
                 _builtinSoundIdDraft = value;
-                if (!int.TryParse(value, out var id) || id <= 0)
+                if (!int.TryParse(value, out var id) || id is < 1 or > 16)
                 {
                     _hasBuiltinSoundIdError = true;
-                    RaisePropertyChanged(nameof(HasBuiltinSoundIdError), nameof(BuiltinSoundId));
+                    RaisePropertyChanged(nameof(HasBuiltinSoundIdError), nameof(BuiltinSoundId), nameof(HasInvalidEditorInput));
                     return;
                 }
 
@@ -385,37 +401,60 @@ namespace Poe2FilterEditor.ViewModels
 
         public string BuiltinSoundVolume
         {
-            get => Model.GetAction("PlayAlertSound")?.ArgAt(1) ?? "100";
+            // PlayAlertSound 官方缺省音量是 50（CustomAlertSound 缺省才是 100）。
+            get => _builtinSoundVolumeDraft ?? Model.GetAction("PlayAlertSound")?.Args.ElementAtOrDefault(1) ?? "50";
             set
             {
+                value ??= string.Empty;
+                _builtinSoundVolumeDraft = value;
                 var action = Model.GetAction("PlayAlertSound");
                 if (action == null)
                 {
+                    _hasBuiltinSoundVolumeError = false;
+                    RaisePropertyChanged(nameof(BuiltinSoundVolume), nameof(HasBuiltinSoundVolumeError));
                     return;
                 }
 
                 if (!int.TryParse(value, out var volume) || volume is < 0 or > 300)
                 {
-                    RaisePropertyChanged(nameof(BuiltinSoundVolume));
+                    _hasBuiltinSoundVolumeError = true;
+                    RaisePropertyChanged(nameof(HasBuiltinSoundVolumeError), nameof(BuiltinSoundVolume), nameof(HasInvalidEditorInput));
                     return;
                 }
+
+                _hasBuiltinSoundVolumeError = false;
+                _builtinSoundVolumeDraft = null;
+                RaisePropertyChanged(nameof(HasBuiltinSoundVolumeError), nameof(BuiltinSoundVolume));
 
                 BeforeEdit?.Invoke(true);
                 while (action.Args.Count < 2)
                 {
-                    action.Args.Add("100");
+                    action.Args.Add("50");
                 }
 
                 action.Args[1] = volume.ToString();
                 Model.MarkModified();
-                RaisePropertyChanged(nameof(BuiltinSoundVolume), nameof(SoundStatus));
+                RaisePropertyChanged(nameof(BuiltinSoundVolume), nameof(SoundStatus), nameof(HasInvalidEditorInput));
                 OnChanged();
             }
         }
 
+        public bool HasBuiltinSoundVolumeError => _hasBuiltinSoundVolumeError;
+
         public bool DisableDropSoundEnabled
         {
-            get => Model.HasAction("DisableDropSound");
+            get
+            {
+                var action = Model.GetAction("DisableDropSound");
+                if (action == null)
+                {
+                    return false;
+                }
+
+                // 官方/ NeverSink 写法 DisableDropSound True；省略参数等同 True，显式 False 不能勾成已关闭。
+                return action.Args.Count == 0
+                    || (action.Args.Count == 1 && action.Args[0].Equals("True", StringComparison.OrdinalIgnoreCase));
+            }
             set
             {
                 if (DisableDropSoundEnabled == value)
@@ -426,7 +465,9 @@ namespace Poe2FilterEditor.ViewModels
                 BeforeEdit?.Invoke(false);
                 if (value)
                 {
-                    Model.GetOrCreateAction("DisableDropSound");
+                    var action = Model.GetOrCreateAction("DisableDropSound");
+                    action.Args.Clear();
+                    action.Args.Add("True");
                 }
                 else
                 {
@@ -468,7 +509,7 @@ namespace Poe2FilterEditor.ViewModels
                 if (!int.TryParse(value, out var volume) || volume < 0 || volume > 300)
                 {
                     _hasVolumeError = true;
-                    RaisePropertyChanged(nameof(VolumeHasError), nameof(VolumeText));
+                    RaisePropertyChanged(nameof(VolumeHasError), nameof(VolumeText), nameof(HasInvalidEditorInput));
                     return;
                 }
 
@@ -518,6 +559,8 @@ namespace Poe2FilterEditor.ViewModels
             Model.MarkModified();
             _builtinSoundIdDraft = null;
             _hasBuiltinSoundIdError = false;
+            _builtinSoundVolumeDraft = null;
+            _hasBuiltinSoundVolumeError = false;
             NotifyAppearancePropertiesChanged();
             RaisePropertyChanged(nameof(HasBuiltinSound), nameof(BuiltinSoundId), nameof(HasBuiltinSoundIdError), nameof(BuiltinSoundVolume));
             OnChanged();
@@ -542,6 +585,8 @@ namespace Poe2FilterEditor.ViewModels
             _volumeDraft = null;
             _hasFontSizeError = false;
             _hasVolumeError = false;
+            _builtinSoundVolumeDraft = null;
+            _hasBuiltinSoundVolumeError = false;
             RaisePropertyChanged(nameof(HasBorderColor), nameof(HasBackgroundColor), nameof(HasTextColor),
                 nameof(HasFontSize), nameof(HasEffect), nameof(HasMinimap), nameof(HasSound), nameof(HasCustomSound),
                 nameof(CanEditMinimap), nameof(BorderColor), nameof(BorderColorBrush), nameof(BackgroundColor),
@@ -552,7 +597,8 @@ namespace Poe2FilterEditor.ViewModels
                 nameof(PreviewBackgroundBrush), nameof(PreviewTextBrush), nameof(PreviewFontSize),
                 nameof(PreviewGroundText), nameof(EffectColorBrush), nameof(MinimapColorBrush),
                 nameof(DisableDropSoundEnabled), nameof(HasSoundIndicator),
-                nameof(HasFontSizeError), nameof(VolumeHasError));
+                nameof(HasFontSizeError), nameof(VolumeHasError), nameof(BuiltinSoundVolume),
+                nameof(HasBuiltinSoundVolumeError), nameof(HasInvalidEditorInput));
         }
 
         private void NotifyPreviewChanged()
@@ -568,18 +614,25 @@ namespace Poe2FilterEditor.ViewModels
                 return keyword == "SetTextColor" ? FilterColor.White : new FilterColor(200, 200, 200, 255);
             }
 
-            return FilterColor.Parse(action.ArgAt(0), action.ArgAt(1), action.ArgAt(2), action.ArgAt(3));
+            // 透明度可省略（官方缺省 255）：不能把缺参的空串传给 Parse 得到 Alpha=0。
+            var alpha = action.Args.Count >= 4 ? action.ArgAt(3) : "255";
+            return FilterColor.Parse(action.ArgAt(0), action.ArgAt(1), action.ArgAt(2), alpha);
         }
 
         private void WriteColor(string keyword, FilterColor color)
         {
             BeforeEdit?.Invoke(false);
             var action = Model.GetOrCreateAction(keyword);
+            var hadThreeArgs = action.Args.Count == 3;
             action.Args.Clear();
             action.Args.Add(color.R.ToString());
             action.Args.Add(color.G.ToString());
             action.Args.Add(color.B.ToString());
-            action.Args.Add(color.A.ToString());
+            // 原本 3 参且透明度仍为默认 255 时保持简洁 3 参写法；用户改过透明度则写 4 参。
+            if (!hadThreeArgs || color.A != 255)
+            {
+                action.Args.Add(color.A.ToString());
+            }
             Model.MarkModified();
             RaisePropertyChanged(nameof(BorderColor), nameof(BorderColorBrush), nameof(BackgroundColor),
                 nameof(BackgroundColorBrush), nameof(TextColor), nameof(TextColorBrush), nameof(HasBorderColor),

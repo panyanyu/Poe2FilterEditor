@@ -14,7 +14,7 @@
 
     <Window.Resources>
         <infra:BoolToVisibilityConverter x:Key="BoolToVis" />
-        <infra:NullToVisibilityConverter x:Key="InverseNullToVis" />
+        <infra:NullToVisibilityConverter x:Key="NullToVis" />
     </Window.Resources>
 
     <Border Background="{StaticResource WindowBgBrush}">
@@ -91,7 +91,7 @@
                                        Margin="11,0,0,0"
                                        VerticalAlignment="Center"
                                        IsHitTestVisible="False"
-                                       Visibility="{Binding SearchText, Converter={StaticResource InverseNullToVis}, ConverterParameter=invert}" />
+                                       Visibility="{Binding SearchText, Converter={StaticResource NullToVis}, ConverterParameter=invert}" />
                         </Grid>
                         <Button Grid.Column="1" Content="全选当前结果" Click="OnSelectAllClick" Style="{StaticResource CompactButton}" Margin="8,0,0,0" ToolTip="只勾选当前筛选出来的结果" />
                         <Button Grid.Column="2" Content="取消当前" Command="{Binding ClearSelectionCommand}" Style="{StaticResource CompactButton}" Margin="6,0,0,0" ToolTip="只取消当前可见项的勾选，不影响其它搜索里已选的物品" />

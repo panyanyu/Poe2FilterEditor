@@ -11,8 +11,8 @@ namespace Poe2FilterEditor.Services
     /// </summary>
     public static class FilterParser
     {
-        private static readonly Regex RuleHeader = new(@"^(Show|Hide)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-        private static readonly string[] Operators = { "==", "=", "!=", ">=", "<=", ">", "<" };
+        private static readonly Regex RuleHeader = new(@"^(Show|Hide)(?=\s|$)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly string[] Operators = { "==", "=", "!=", "!", ">=", "<=", ">", "<" };
 
         /// <summary>规则体内只含空白字符的行用该前缀标记，写回时原样还原为空白行。</summary>
         public const string BlankBodyLinePrefix = "//blank:";
@@ -85,14 +85,26 @@ namespace Poe2FilterEditor.Services
 
             var block = raw.GetRange(start, end - start);
 
-            // 整块注释掉的规则（停用）：首行必须是纯粹的 Show / Hide，
-            // 否则像「# Show 普通物品（示例）」这种说明性注释会被误判成规则，保存时丢掉行尾文字。
-            // 停用规则只消费到第一个不属于规则体的行，剩余注释交给普通注释节点，避免重复消费。
-            var candidate = TryParseDisabledRule(block, start + 1);
-            if (candidate != null)
+            // 连续 # 行里可能前面是普通标题注释（如「# 新建规则草稿」），紧接着一条停用的 # Show 规则。
+            // 从每个 # Show / # Hide 候选偏移处尝试切分：前半段作为 CommentNode，后半段作为停用规则，全部原行都保留。
+            for (var offset = 0; offset < block.Count; offset++)
             {
+                var sub = block.GetRange(offset, block.Count - offset);
+                var candidate = TryParseDisabledRule(sub, start + offset + 1);
+                if (candidate == null)
+                {
+                    continue;
+                }
+
+                if (offset > 0)
+                {
+                    var prefixComment = new CommentNode { LineNumber = start + 1 };
+                    prefixComment.Lines.AddRange(block.GetRange(0, offset));
+                    document.Nodes.Add(prefixComment);
+                }
+
                 document.Nodes.Add(candidate);
-                return start + candidate.OriginalLines.Count;
+                return start + offset + candidate.OriginalLines.Count;
             }
 
             var comment = new CommentNode { LineNumber = start + 1 };
@@ -114,17 +126,21 @@ namespace Poe2FilterEditor.Services
 
             var firstUncommented = Uncomment(block[0]).Trim();
             var header = RuleHeader.Match(firstUncommented);
-            if (!header.Success || firstUncommented.Length != header.Length)
+            var headerTail = header.Success ? firstUncommented.Substring(header.Length).TrimStart() : string.Empty;
+            if (!header.Success || (headerTail.Length > 0 && !headerTail.StartsWith("#", StringComparison.Ordinal)))
             {
                 return null;
             }
 
+            var headerTokens = FilterLexer.TokenizeDetailed(firstUncommented);
             var rule = new FilterRule
             {
                 LineNumber = lineNumber,
                 IsShow = !header.Groups[1].Value.Equals("Hide", StringComparison.OrdinalIgnoreCase),
                 IsDisabled = true,
-                OriginallyDisabled = true
+                OriginallyDisabled = true,
+                HeaderComment = headerTokens.Comment,
+                HasHeaderComment = headerTokens.HasComment
             };
             rule.OriginalLines.Add(block[0]);
 
@@ -157,7 +173,7 @@ namespace Poe2FilterEditor.Services
                         break;
                     }
 
-                    rule.ExtraLines.Add(BlankBodyLinePrefix);
+                    AddParsedExtra(rule, BlankBodyLinePrefix);
                     consumed++;
                     continue;
                 }
@@ -179,6 +195,7 @@ namespace Poe2FilterEditor.Services
             }
 
             rule.OriginalLines.AddRange(block.GetRange(1, consumed - 1));
+            rule.IsModified = false;
             return rule;
         }
 
@@ -253,11 +270,13 @@ namespace Poe2FilterEditor.Services
                 end++;
             }
 
+            var headerTokens = FilterLexer.TokenizeDetailed(raw[start]);
             var rule = new FilterRule
             {
                 LineNumber = start + 1,
                 IsShow = !showHide.Equals("Hide", StringComparison.OrdinalIgnoreCase),
-                HeaderComment = FilterLexer.Tokenize(raw[start]).InlineComment
+                HeaderComment = headerTokens.Comment,
+                HasHeaderComment = headerTokens.HasComment
             };
             rule.OriginalLines.Add(raw[start]);
             rule.OriginalLines.AddRange(body);
@@ -265,7 +284,7 @@ namespace Poe2FilterEditor.Services
             {
                 if (line.Trim().Length == 0)
                 {
-                    rule.ExtraLines.Add(BlankBodyLinePrefix + line);
+                    AddParsedExtra(rule, BlankBodyLinePrefix + line);
                     continue;
                 }
 
@@ -317,6 +336,12 @@ namespace Poe2FilterEditor.Services
             return trimmed;
         }
 
+        private static void AddParsedExtra(FilterRule rule, string text)
+        {
+            rule.ExtraLines.Add(text);
+            rule.BodyEntries.Add(FilterBodyEntry.ForExtra(text));
+        }
+
         private static void ParseBodyLine(FilterRule rule, string content)
         {
             if (content.Length == 0)
@@ -324,14 +349,11 @@ namespace Poe2FilterEditor.Services
                 return;
             }
 
-            var (tokens, comment) = FilterLexer.Tokenize(content);
+            var (tokens, comment, hasComment) = FilterLexer.TokenizeDetailed(content);
             if (tokens.Count == 0)
             {
-                if (!string.IsNullOrWhiteSpace(comment))
-                {
-                    rule.ExtraLines.Add("# " + comment);
-                }
-
+                // 保留整行注释原文（含单独的 # 空注释行与内部空格），写回时按原位输出。
+                AddParsedExtra(rule, content);
                 return;
             }
 
@@ -347,21 +369,32 @@ namespace Poe2FilterEditor.Services
 
             if (FilterCatalog.IsCondition(keyword))
             {
-                var condition = new FilterCondition(keyword, op) { InlineComment = comment };
+                var condition = new FilterCondition(keyword, op)
+                {
+                    InlineComment = comment,
+                    HasInlineComment = hasComment
+                };
                 condition.Values.AddRange(rest);
                 rule.Conditions.Add(condition);
+                rule.BodyEntries.Add(FilterBodyEntry.ForCondition(condition));
                 return;
             }
 
             if (FilterCatalog.IsAction(keyword))
             {
-                var action = new FilterAction(keyword) { InlineComment = comment };
+                var action = new FilterAction(keyword)
+                {
+                    InlineComment = comment,
+                    HasInlineComment = hasComment
+                };
                 action.Args.AddRange(rest);
                 rule.Actions.Add(action);
+                rule.BodyEntries.Add(FilterBodyEntry.ForAction(action));
                 return;
             }
 
-            rule.ExtraLines.Add(string.IsNullOrWhiteSpace(comment) ? content : $"{content}    # {comment}");
+            // 未收录的新版指令作为原始行原样保留（位置由 BodyEntries 固定），由校验/搜索/签名统一识别。
+            AddParsedExtra(rule, content);
         }
     }
 }

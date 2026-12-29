@@ -18,6 +18,7 @@ namespace Poe2FilterEditor.Views
 
             _vm = vm;
             DataContext = vm;
+            Closing += (_, _) => _vm.FlushSettings();
         }
 
         private void OnBrowseSoundRoot(object sender, RoutedEventArgs e)
@@ -74,10 +75,14 @@ namespace Poe2FilterEditor.Views
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"无法打开目录：{ex.Message}", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                Poe2FilterEditor.Services.UserPromptService.Show($"无法打开目录：{ex.Message}", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
 
-        private void OnClose(object sender, RoutedEventArgs e) => Close();
+        private void OnClose(object sender, RoutedEventArgs e)
+        {
+            _vm.FlushSettings();
+            Close();
+        }
     }
 }

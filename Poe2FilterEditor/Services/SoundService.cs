@@ -50,11 +50,35 @@ namespace Poe2FilterEditor.Services
             return candidates.FirstOrDefault(File.Exists) ?? candidates.FirstOrDefault();
         }
 
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (bool Exists, DateTime CheckedUtc)> ExistsCache =
+            new(System.StringComparer.OrdinalIgnoreCase);
+
         public static bool Exists(string? soundPath, string? filterPath, string? soundRoot)
         {
+            if (string.IsNullOrWhiteSpace(soundPath))
+            {
+                return false;
+            }
+
+            var key = $"{soundPath}|{filterPath}|{soundRoot}";
+            var now = DateTime.UtcNow;
+            if (ExistsCache.TryGetValue(key, out var cached) && (now - cached.CheckedUtc).TotalSeconds < 5)
+            {
+                return cached.Exists;
+            }
+
             var resolved = Resolve(soundPath, filterPath, soundRoot);
-            return resolved != null && File.Exists(resolved);
+            var exists = resolved != null && File.Exists(resolved);
+            ExistsCache[key] = (exists, now);
+            if (ExistsCache.Count > 4096)
+            {
+                ExistsCache.Clear();
+            }
+
+            return exists;
         }
+
+        public static void ClearExistsCache() => ExistsCache.Clear();
 
         public static bool HasKnownExtension(string? soundPath)
         {

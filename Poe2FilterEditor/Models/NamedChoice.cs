@@ -40,6 +40,8 @@ namespace Poe2FilterEditor.Models
             new NamedChoice(">=", ">="),
             new NamedChoice("<=", "<="),
             new NamedChoice("==", "="),
+            new NamedChoice("Implicit", "默认 (=)"),
+            new NamedChoice("!=", "!="),
             new NamedChoice(">", ">"),
             new NamedChoice("<", "<")
         };

@@ -583,7 +583,7 @@ namespace Poe2FilterEditor.Tests
         [Fact]
         public void 各窗口纯离屏布局与关键绑定路径反射检查()
         {
-            RuleViewModelTests.RunSta(() =>
+            WpfTestHost.Invoke(() =>
             {
                 if (System.Windows.Application.Current == null)
                 {

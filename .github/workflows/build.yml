@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build-test:
     runs-on: windows-latest
@@ -17,12 +20,17 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+          cache: true
+          cache-dependency-path: '**/packages.lock.json'
 
-      - name: Restore & build
-        run: dotnet build Poe2FilterEditor.sln -c Release --nologo
+      - name: Restore (locked mode)
+        run: dotnet restore Poe2FilterEditor.sln --locked-mode --nologo
 
-      - name: Unit tests
-        run: dotnet test Poe2FilterEditor.sln -c Release --no-build --nologo
+      - name: Build (Release, warnings as errors)
+        run: dotnet build Poe2FilterEditor.sln -c Release --no-restore --nologo
+
+      - name: Unit & interaction tests with coverage
+        run: dotnet test Poe2FilterEditor.sln -c Release --no-build --nologo --collect:"XPlat Code Coverage" --results-directory TestResults
 
       - name: UI smoke test
         timeout-minutes: 5
@@ -31,9 +39,30 @@ jobs:
           $exe = "Poe2FilterEditor\bin\Release\net8.0-windows\Poe2FilterEditor.exe"
           $log = Join-Path $env:TEMP "poe2-ui-smoke.txt"
           Remove-Item $log -ErrorAction SilentlyContinue
-          # GUI 进程必须等它真正退出，固定 sleep 在慢速 runner 上会误判
+          # GUI 进程必须等它真正退出；--ui-smoke 使用独立临时配置目录，不写真实 AppData
           $proc = Start-Process -FilePath $exe -ArgumentList "--ui-smoke" -PassThru -Wait
+          if ($proc.ExitCode -ne 0) { throw "UI smoke exited with code $($proc.ExitCode)" }
           if (-not (Test-Path $log)) { throw "UI smoke produced no log (exit code $($proc.ExitCode))" }
           $content = Get-Content $log -Raw -Encoding UTF8
           if ($content -notlike "UI-SMOKE-OK*") { throw "UI smoke failed: $content" }
           Write-Host $content
+
+      - name: Check line coverage floor (65%)
+        shell: pwsh
+        run: |
+          $file = Get-ChildItem -Path TestResults -Filter coverage.cobertura.xml -Recurse | Select-Object -First 1
+          if (-not $file) { throw "coverage.cobertura.xml not found" }
+          [xml]$xml = Get-Content $file.FullName -Raw
+          $lineRate = [double]$xml.coverage.'line-rate'
+          $branchRate = [double]$xml.coverage.'branch-rate'
+          $summary = "Line coverage: $([math]::Round($lineRate * 100, 2))%, Branch coverage: $([math]::Round($branchRate * 100, 2))%"
+          Write-Host $summary
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "## Coverage`n`n$summary"
+          if ($lineRate -lt 0.65) { throw "Line coverage $lineRate below 0.65 floor" }
+
+      - name: Upload coverage reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-reports
+          path: TestResults/**/coverage.cobertura.xml
+          retention-days: 14

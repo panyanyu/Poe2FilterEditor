@@ -6,13 +6,16 @@
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <LangVersion>12.0</LangVersion>
-    <ImplicitUsings>disable</ImplicitUsings>
+    <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Poe2FilterEditor</AssemblyName>
     <RootNamespace>Poe2FilterEditor</RootNamespace>
-    <Version>1.0.3</Version>
+    <Version>1.0.4</Version>
     <Product>POE2 国服过滤器编辑器</Product>
-    <Company>Poe2FilterEditor</Company>
-    <ApplicationIcon />
+    <Company>panyanyu</Company>
+    <Authors>panyanyu</Authors>
+    <Description>面向国服玩家的 Path of Exile 2 .filter 可视化编辑器（界面中文、写回英文内部名）。</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
   </PropertyGroup>
@@ -21,14 +24,20 @@
     <Content Include="Resources\items.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <None Update="xx-0.4.filter">
+    <EmbeddedResource Include="Resources\items.json" />
+    <None Update="Samples\xx-0.4.filter">
+      <CopyToOutputDirectory>Never</CopyToOutputDirectory>
+      <CopyToPublishDirectory>Never</CopyToPublishDirectory>
+    </None>
+    <None Update="Samples\xx-1.0.filter">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <TargetPath>Samples\xx-1.0.filter</TargetPath>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </None>
-    <None Update="xx-1.0.filter">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
-    </None>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Poe2FilterEditor.Tests" />
   </ItemGroup>
 
 </Project>

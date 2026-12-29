@@ -79,12 +79,25 @@ namespace Poe2FilterEditor.Models
             }
 
             var parts = text.Split(new[] { ' ', ',', ';' }, StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length < 3)
+            if (parts.Length is < 3 or > 4)
             {
                 return false;
             }
 
-            color = Parse(parts[0], parts[1], parts[2], parts.Length > 3 ? parts[3] : "255");
+            var channels = parts.Length == 4 ? parts : new[] { parts[0], parts[1], parts[2], "255" };
+            for (var i = 0; i < 4; i++)
+            {
+                if (!byte.TryParse(channels[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
+                {
+                    return false;
+                }
+            }
+
+            color = new FilterColor(
+                byte.Parse(channels[0], CultureInfo.InvariantCulture),
+                byte.Parse(channels[1], CultureInfo.InvariantCulture),
+                byte.Parse(channels[2], CultureInfo.InvariantCulture),
+                byte.Parse(channels[3], CultureInfo.InvariantCulture));
             return true;
         }
 

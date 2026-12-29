@@ -23,6 +23,10 @@ dist/
 *.log
 publish/
 
+# 本地参考的第三方 NeverSink 过滤器（不入库，注意第三方再分发条款）
+Poe2FilterEditor/NeverSink*.filter
+*.corrupt-*.bak
+
 # 工具与系统
 .codebuddy/
 .claude/

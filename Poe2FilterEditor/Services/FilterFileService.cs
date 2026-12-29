@@ -6,7 +6,7 @@ using Poe2FilterEditor.Models;
 namespace Poe2FilterEditor.Services
 {
     /// <summary>
-    /// 过滤器文件的读写：保留 BOM / 换行风格，保存时先写临时文件再原子替换并生成 .bak 备份。
+    /// 过滤器文件的读写：保留 BOM / 换行风格 / 编码，使用同目录唯一临时文件原子替换并生成 .bak 备份。
     /// </summary>
     public static class FilterFileService
     {
@@ -29,9 +29,21 @@ namespace Poe2FilterEditor.Services
 
         private static (string Text, Encoding Encoding, bool HasBom) Decode(byte[] bytes)
         {
+            if (bytes.Length >= 4 && bytes[0] == 0xFF && bytes[1] == 0xFE && bytes[2] == 0x00 && bytes[3] == 0x00)
+            {
+                var enc = new UTF32Encoding(false, true, true);
+                return (enc.GetString(bytes, 4, bytes.Length - 4), enc, true);
+            }
+
+            if (bytes.Length >= 4 && bytes[0] == 0x00 && bytes[1] == 0x00 && bytes[2] == 0xFE && bytes[3] == 0xFF)
+            {
+                var enc = new UTF32Encoding(true, true, true);
+                return (enc.GetString(bytes, 4, bytes.Length - 4), enc, true);
+            }
+
             if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
             {
-                return (Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3), new UTF8Encoding(true), true);
+                return (Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3), new UTF8Encoding(true, true), true);
             }
 
             if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
@@ -44,7 +56,7 @@ namespace Poe2FilterEditor.Services
                 return (Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2), new UnicodeEncoding(true, true), true);
             }
 
-            // 无 BOM：先按严格 UTF-8 解码，失败再用系统 ANSI（国服老文件可能是 GBK）
+            // 无 BOM：先按严格 UTF-8 解码，失败再用 GBK（国服老文件可能是 ANSI/GBK）
             try
             {
                 var strict = new UTF8Encoding(false, true);
@@ -59,15 +71,17 @@ namespace Poe2FilterEditor.Services
                 }
                 catch
                 {
-                    return (Encoding.UTF8.GetString(bytes), new UTF8Encoding(false), false);
+                    return (new UTF8Encoding(false, false).GetString(bytes), new UTF8Encoding(false), false);
                 }
             }
         }
 
-        public static void Save(FilterDocument document, string path, bool normalizeOperators = false)
+        /// <summary>保存文档。返回 null 表示完全成功；非空字符串表示已保存成功但备份失败等需告知用户的非致命警告。</summary>
+        public static string? Save(FilterDocument document, string path, bool normalizeOperators = false)
         {
             var text = FilterWriter.Write(document, normalizeOperators);
             var encoding = document.Encoding ?? new UTF8Encoding(false);
+            var writeEncoding = CreateStrictWriteEncoding(encoding);
 
             var directory = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
@@ -76,78 +90,120 @@ namespace Poe2FilterEditor.Services
             }
 
             var preamble = document.HasBom ? encoding.GetPreamble() : Array.Empty<byte>();
-            var body = encoding.GetBytes(text);
+            var body = writeEncoding.GetBytes(text);
             var payload = new byte[preamble.Length + body.Length];
             Buffer.BlockCopy(preamble, 0, payload, 0, preamble.Length);
             Buffer.BlockCopy(body, 0, payload, preamble.Length, body.Length);
 
-            var tempPath = path + ".tmp";
+            var suffix = Guid.NewGuid().ToString("N");
+            var tempPath = Path.Combine(directory ?? string.Empty, $".{Path.GetFileName(path)}.{suffix}.tmp");
+            var backupTempPath = Path.Combine(directory ?? string.Empty, $".{Path.GetFileName(path)}.{suffix}.bak.tmp");
+            string? warning = null;
+            var hasBackupTemp = false;
 
             try
             {
-                File.WriteAllBytes(tempPath, payload);
+                using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    stream.Write(payload, 0, payload.Length);
+                    stream.Flush(flushToDisk: true);
+                }
 
-                if (File.Exists(path))
+                var targetExists = File.Exists(path);
+                if (targetExists)
                 {
                     try
                     {
-                        File.Copy(path, path + ".bak", true);
+                        File.Copy(path, backupTempPath, overwrite: false);
+                        hasBackupTemp = true;
                     }
                     catch (Exception ex)
                     {
-                        System.Diagnostics.Debug.WriteLine($"备份失败：{ex.Message}");
+                        warning = $"文件已保存，但创建备份失败：{ex.Message}";
                     }
                 }
 
-                try
+                if (targetExists)
                 {
-                    if (File.Exists(path))
+                    try
                     {
-                        File.Replace(tempPath, path, null, true);
+                        File.Replace(tempPath, path, destinationBackupFileName: null, ignoreMetadataErrors: true);
                     }
-                    else
+                    catch (PlatformNotSupportedException)
                     {
-                        File.Move(tempPath, path);
+                        File.Move(tempPath, path, overwrite: true);
+                    }
+                    catch (IOException) when (File.Exists(tempPath))
+                    {
+                        // MoveFileEx(REPLACE_EXISTING) 仍是同卷原子重命名，绝不退化成先删再 File.Copy。
+                        File.Move(tempPath, path, overwrite: true);
                     }
                 }
-                catch (Exception ex)
+                else
                 {
-                    System.Diagnostics.Debug.WriteLine($"原子替换失败，回退为直接写入：{ex.Message}");
-                    File.Copy(tempPath, path, true);
+                    File.Move(tempPath, path);
+                }
+
+                if (hasBackupTemp)
+                {
+                    try
+                    {
+                        File.Move(backupTempPath, path + ".bak", overwrite: true);
+                        hasBackupTemp = false;
+                    }
+                    catch (Exception ex)
+                    {
+                        warning ??= $"文件已保存，但更新 .bak 备份失败：{ex.Message}";
+                    }
                 }
             }
             finally
             {
-                // 无论成功失败都不留下临时文件（成功时它已被 Replace/Move 消费）
-                if (File.Exists(tempPath))
-                {
-                    try
-                    {
-                        File.Delete(tempPath);
-                    }
-                    catch (Exception ex)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"清理临时文件失败：{ex.Message}");
-                    }
-                }
+                TryDeleteFile(tempPath);
+                TryDeleteFile(backupTempPath);
             }
 
             document.FilePath = path;
-            document.IsDirty = false;
-
-            // 只刷新真正被重排过的规则，未修改的规则继续沿用原始文本
             foreach (var rule in document.Rules)
             {
-                if (!FilterWriter.NeedsRegenerate(rule, normalizeOperators))
+                if (FilterWriter.NeedsRegenerate(rule, normalizeOperators))
                 {
-                    continue;
+                    var lines = FilterWriter.WriteRule(rule, normalizeOperators);
+                    rule.OriginalLines.Clear();
+                    rule.OriginalLines.AddRange(lines);
                 }
 
-                var lines = FilterWriter.WriteRule(rule, normalizeOperators);
-                rule.OriginalLines.Clear();
-                rule.OriginalLines.AddRange(lines);
                 rule.IsModified = false;
                 rule.OriginallyDisabled = rule.IsDisabled;
+            }
+
+            FilterWriter.UpdateLineNumbers(document, normalizeOperators);
+            document.IsDirty = false;
+            return warning;
+        }
+
+        private static Encoding CreateStrictWriteEncoding(Encoding encoding) =>
+            encoding.CodePage switch
+            {
+                936 => Encoding.GetEncoding(936, EncoderFallback.ExceptionFallback, DecoderFallback.ReplacementFallback),
+                65001 => new UTF8Encoding(encoding.GetPreamble().Length > 0, throwOnInvalidBytes: true),
+                1200 => new UnicodeEncoding(false, encoding.GetPreamble().Length > 0),
+                1201 => new UnicodeEncoding(true, encoding.GetPreamble().Length > 0),
+                _ => encoding
+            };
+
+        private static void TryDeleteFile(string path)
+        {
+            try
+            {
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+            }
+            catch
+            {
+                // 清理临时文件失败不影响主文件结果
             }
         }
     }

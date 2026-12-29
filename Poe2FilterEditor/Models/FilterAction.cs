@@ -19,6 +19,9 @@ namespace Poe2FilterEditor.Models
 
         public string? InlineComment { get; set; }
 
+        /// <summary>是否存在行尾 #（即使 # 后没有文字）。</summary>
+        public bool HasInlineComment { get; set; }
+
         public ActionDefinition? Definition =>
             FilterCatalog.TryGetAction(Keyword, out var def) ? def : null;
 
@@ -44,7 +47,8 @@ namespace Poe2FilterEditor.Models
         public FilterAction Clone() => new(Keyword)
         {
             Args = new List<string>(Args),
-            InlineComment = InlineComment
+            InlineComment = InlineComment,
+            HasInlineComment = HasInlineComment
         };
     }
 }

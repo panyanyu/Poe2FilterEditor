@@ -28,6 +28,9 @@ namespace Poe2FilterEditor.ViewModels
 
         public int LineNumber { get; }
 
+        /// <summary>跨行号变化的稳定分组标识（序号 + 标题），用于持久化折叠状态。</summary>
+        public string SectionKey { get; set; } = string.Empty;
+
         public override bool IsSelectableRule => false;
 
         public bool IsExpanded

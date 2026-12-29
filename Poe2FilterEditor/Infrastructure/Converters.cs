@@ -135,7 +135,9 @@ namespace Poe2FilterEditor.Infrastructure
             var text = flag ? parts[0] : (parts.Length > 1 ? parts[1] : parts[0]);
             try
             {
-                return new SolidColorBrush((Color)ColorConverter.ConvertFromString(text)!);
+                var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(text)!);
+                brush.Freeze();
+                return brush;
             }
             catch
             {
@@ -188,7 +190,9 @@ namespace Poe2FilterEditor.Infrastructure
             ["Triangle"] = Geometry.Parse("M 10 2 L 19 18 L 1 18 Z"),
             ["Cross"] = Geometry.Parse("M 7 1 L 13 1 L 13 7 L 19 7 L 19 13 L 13 13 L 13 19 L 7 19 L 7 13 L 1 13 L 1 7 L 7 7 Z"),
             ["Moon"] = Geometry.Parse("M 14.5 1.8 A 8.5 8.5 0 1 0 18.2 15.5 A 6.8 6.8 0 1 1 14.5 1.8 Z"),
-            ["Pentagon"] = Geometry.Parse("M 10 1 L 19 7.5 L 15.5 18 L 4.5 18 L 1 7.5 Z")
+            ["Pentagon"] = Geometry.Parse("M 10 1 L 19 7.5 L 15.5 18 L 4.5 18 L 1 7.5 Z"),
+            ["UpsideDownHouse"] = Geometry.Parse("M 10 19 L 19 9 L 15 9 L 15 1.5 L 5 1.5 L 5 9 L 1 9 Z"),
+            ["Kite"] = Geometry.Parse("M 10 1 L 18 8 L 10 19 L 2 8 Z")
         };
 
         static MinimapShapeConverter()

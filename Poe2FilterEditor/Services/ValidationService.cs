@@ -7,23 +7,37 @@ namespace Poe2FilterEditor.Services
 {
     /// <summary>
     /// 过滤器语法与内容校验（宽容模式：只提示，不阻断保存）。
+    /// 默认跳过已停用（注释）规则，避免停用草稿和废弃块污染错误计数。
     /// </summary>
     public static class ValidationService
     {
-        public static List<ValidationIssue> Validate(FilterDocument document, ItemDatabase database, string? soundRoot)
+        public static List<ValidationIssue> Validate(
+            FilterDocument document, ItemDatabase database, string? soundRoot, bool includeDisabledRules = false)
         {
+            FilterWriter.UpdateLineNumbers(document);
+
             var issues = new List<ValidationIssue>();
             var signatures = new Dictionary<string, FilterRule>(StringComparer.Ordinal);
 
             foreach (var rule in document.Rules)
             {
+                if (rule.IsDisabled && !includeDisabledRules)
+                {
+                    continue;
+                }
+
                 ValidateRule(rule, document, database, soundRoot, issues);
+
+                if (rule.IsDisabled)
+                {
+                    continue;
+                }
 
                 var signature = rule.Signature();
                 if (signatures.TryGetValue(signature, out var first))
                 {
                     issues.Add(new ValidationIssue(IssueSeverity.Info,
-                        $"与第 {first.LineNumber} 行的规则条件完全相同，可能被前面的规则完全覆盖。", rule));
+                        $"与第 {first.LineNumber} 行的启用规则条件完全相同，可能被前面的规则覆盖。", rule));
                 }
                 else
                 {
@@ -31,7 +45,7 @@ namespace Poe2FilterEditor.Services
                 }
             }
 
-            // 未收录基底提示按英文名去重：同一条目可能在不同层级规则中出现几十次，不必刷几十条相同提示。
+            // 未收录基底提示按名称去重：同一值在不同层级重复出现时只提示一次。
             var deduped = new List<ValidationIssue>(issues.Count);
             var seenUnknownBases = new HashSet<string>(StringComparer.Ordinal);
             foreach (var issue in issues)
@@ -53,14 +67,16 @@ namespace Poe2FilterEditor.Services
         private static void ValidateRule(FilterRule rule, FilterDocument document, ItemDatabase database,
             string? soundRoot, List<ValidationIssue> issues)
         {
-            if (rule.Conditions.Count == 0 && !rule.IsDisabled)
+            var extraStatements = rule.EffectiveExtraStatements().ToList();
+            if (rule.Conditions.Count == 0 && extraStatements.Count == 0 && !rule.IsDisabled)
             {
                 issues.Add(new ValidationIssue(IssueSeverity.Warning,
-                    "规则没有任何过滤条件，会命中所有掉落（通配规则），可能截胡下方其它规则的颜色/音效。若非刻意请补充条件或设为停用。", rule));
+                    "启用规则没有任何过滤条件，会命中所有掉落（通配规则，常用于 NeverSink 末尾兜底，请确认是否有意保留）。", rule));
             }
 
             // 同一关键字 + 同一比较符重复出现时才提示（ItemLevel >= 50 / ItemLevel < 60 这类区间写法是合法的）
             var duplicateConditions = rule.Conditions
+                .Where(c => !c.Keyword.Equals("BaseType", StringComparison.OrdinalIgnoreCase))
                 .GroupBy(c => (Keyword: c.Keyword.ToUpperInvariant(), c.Op))
                 .Where(g => g.Count() > 1)
                 .Select(g => g.First())
@@ -72,20 +88,37 @@ namespace Poe2FilterEditor.Services
                     $"同一规则中重复出现相同条件「{FilterCatalog.ChineseOfCondition(condition.Keyword)}{op}」，建议合并为一条。", rule));
             }
 
+            // 未收录的新指令保存在 ExtraLines：统一报告一次未识别提示（ExtraLines 内的注释/空行不在 EffectiveExtraStatements 中）。
+            foreach (var extra in extraStatements)
+            {
+                var tokens = FilterLexer.Tokenize(extra).Tokens;
+                var keyword = tokens.Count > 0 ? tokens[0] : extra.Trim();
+                issues.Add(new ValidationIssue(IssueSeverity.Warning,
+                    $"未识别的条件/指令「{keyword}」，将按原始行保留。", rule));
+            }
+
+            var totalExactBases = rule.FindConditions("BaseType").Where(c => c.Op == CompareOp.Equal)
+                .SelectMany(c => c.Values).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+
             foreach (var condition in rule.Conditions)
             {
                 if (!condition.IsKnown)
                 {
                     issues.Add(new ValidationIssue(IssueSeverity.Warning, $"未识别的条件「{condition.Keyword}」，将原样保留。", rule));
+                    continue;
                 }
-
-                // == / >= 等比较符均为官方标准语法（== 为精确匹配，与隐式子串匹配不同），不做误报。
 
                 switch (condition.Keyword.ToUpperInvariant())
                 {
                     case "BASETYPE":
                     {
-                        var classValues = GetClassValues(rule);
+                        // 只有 == 精确匹配才能按完整基底名查映射表；隐式值常是 "Legacy of" 这类子串前缀。
+                        if (condition.Op != CompareOp.Equal)
+                        {
+                            break;
+                        }
+
+                        var classConditions = rule.FindConditions("Class").ToList();
                         foreach (var value in condition.Values)
                         {
                             var entry = database.Lookup(value);
@@ -95,8 +128,9 @@ namespace Poe2FilterEditor.Services
                                     $"物品名「{value}」不在内置国服映射表中，界面会显示英文原名。", rule));
                             }
 
-                            if (entry.ClassEn.Length > 0 && classValues.Count > 0
-                                && !classValues.Contains(entry.ClassEn, StringComparer.OrdinalIgnoreCase))
+                            // 少量明确基底与 Class 不符时提醒；大量基底列表与窄 Class 白名单取交集是主流过滤器的常见写法，不刷屏。
+                            if (entry.ClassEn.Length > 0 && classConditions.Count > 0 && totalExactBases is > 0 and <= 10
+                                && !MatchesAnyClassCondition(classConditions, entry.ClassEn))
                             {
                                 issues.Add(new ValidationIssue(IssueSeverity.Warning,
                                     $"「{entry.NameCn}」属于类别 {database.ChineseClassName(entry.ClassEn)}，与本规则中的类别不一致。", rule));
@@ -115,12 +149,12 @@ namespace Poe2FilterEditor.Services
                                 issues.Add(new ValidationIssue(IssueSeverity.Warning,
                                     $"类别「{value}」在 1.0 中已废弃：{hint}", rule));
                             }
-                            else if (!database.HasClass(value))
+                            else if (!IsKnownClassValue(database, value, condition.Op))
                             {
                                 issues.Add(new ValidationIssue(IssueSeverity.Warning,
-                                    $"类别「{value}」不在内置类别表中，可能是拼写错误或已被删除。", rule));
+                                    $"类别「{value}」不在内置类别表中，可能是拼写错误或新版本新增类别。", rule));
                             }
-                            else if (database.ChineseClassName(value) == value)
+                            else if (database.HasClass(value) && database.ChineseClassName(value) == value)
                             {
                                 issues.Add(new ValidationIssue(IssueSeverity.Info,
                                     $"类别「{value}」暂无中文译名。", rule));
@@ -163,6 +197,9 @@ namespace Poe2FilterEditor.Services
                     case "GEMLEVEL":
                     case "STACKSIZE":
                     case "QUALITY":
+                    case "BASEARMOUR":
+                    case "BASEEVASION":
+                    case "BASEENERGYSHIELD":
                     case "WAYSTONETIER":
                     case "MAPTIER":
                     case "LINKEDSOCKETS":
@@ -191,10 +228,11 @@ namespace Poe2FilterEditor.Services
 
                 if (action.IsColorAction)
                 {
-                    if (action.Args.Count != 4 || action.Args.Any(a => !IsByte(a)))
+                    // 透明度参数可省略（官方默认 255），3 个或 4 个参数都合法。
+                    if (action.Args.Count is < 3 or > 4 || action.Args.Any(a => !IsByte(a)))
                     {
                         issues.Add(new ValidationIssue(IssueSeverity.Error,
-                            $"「{action.Definition!.ChineseName}」需要 4 个 0-255 的数值（红 绿 蓝 透明度）。", rule));
+                            $"「{action.Definition!.ChineseName}」需要 3 个或 4 个 0-255 的数值（红 绿 蓝 [透明度]，透明度缺省 255）。", rule));
                     }
                 }
                 else if (action.Keyword.Equals("SetFontSize", StringComparison.OrdinalIgnoreCase))
@@ -261,9 +299,9 @@ namespace Poe2FilterEditor.Services
                 }
                 else if (action.Keyword.Equals("PlayAlertSound", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (!int.TryParse(action.ArgAt(0), out var soundId) || soundId <= 0)
+                    if (!int.TryParse(action.ArgAt(0), out var soundId) || soundId is < 1 or > 16)
                     {
-                        issues.Add(new ValidationIssue(IssueSeverity.Warning, "内置提示音 PlayAlertSound 需要一个正整数音效 ID（如 1~16）。", rule));
+                        issues.Add(new ValidationIssue(IssueSeverity.Warning, "内置提示音 PlayAlertSound 音效 ID 官方范围为 1~16。", rule));
                     }
 
                     if (action.Args.Count > 1 && (!int.TryParse(action.ArgAt(1), out var bVolume) || bVolume < 0 || bVolume > 300))
@@ -271,11 +309,48 @@ namespace Poe2FilterEditor.Services
                         issues.Add(new ValidationIssue(IssueSeverity.Warning, "内置提示音音量需在 0-300 之间。", rule));
                     }
                 }
+                else if (action.Keyword.Equals("DisableDropSound", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (action.Args.Count > 1 || (action.Args.Count == 1
+                        && !action.Args[0].Equals("True", StringComparison.OrdinalIgnoreCase)
+                        && !action.Args[0].Equals("False", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        issues.Add(new ValidationIssue(IssueSeverity.Warning, "DisableDropSound 只接受可选布尔值 True / False（省略等同 True）。", rule));
+                    }
+                }
             }
         }
 
-        private static List<string> GetClassValues(FilterRule rule) =>
-            rule.FindConditions("Class").SelectMany(c => c.Values).ToList();
+        private static bool IsKnownClassValue(ItemDatabase database, string value, CompareOp op)
+        {
+            if (database.HasClass(value))
+            {
+                return true;
+            }
+
+            // Class 隐式值官方支持部分名称匹配（如 "Helmet" 命中 "Helmets"），能唯一或明确地匹配现有类别时不报错。
+            return op != CompareOp.Equal
+                && value.Length > 0
+                && database.Classes.Any(c => c.En.IndexOf(value, StringComparison.OrdinalIgnoreCase) >= 0);
+        }
+
+        private static bool MatchesAnyClassCondition(IEnumerable<FilterCondition> classConditions, string classEn)
+        {
+            foreach (var condition in classConditions)
+            {
+                foreach (var value in condition.Values)
+                {
+                    if (condition.Op == CompareOp.Equal
+                        ? classEn.Equals(value, StringComparison.OrdinalIgnoreCase)
+                        : classEn.IndexOf(value, StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
 
         private static bool IsSocketColorGroup(string value) =>
             value.Length > 0 && value.All(ch =>

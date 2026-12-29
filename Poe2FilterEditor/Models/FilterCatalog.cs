@@ -91,14 +91,15 @@ namespace Poe2FilterEditor.Models
 
         public static readonly string[] IconShapes =
         {
-            "Circle", "Diamond", "Hexagon", "Square", "Star", "Triangle", "Cross", "Moon", "Pentagon"
+            "Circle", "Diamond", "Hexagon", "Square", "Star", "Triangle", "Cross", "Moon", "Pentagon",
+            "UpsideDownHouse", "Kite"
         };
 
         public static readonly string[] IconSizes = { "0", "1", "2" };
 
         public static readonly IReadOnlyList<ConditionDefinition> Conditions = new List<ConditionDefinition>
         {
-            new("Class", "物品类别", ConditionValueKind.Text, true, null, "对应游戏内的物品类别，例如 Currency、Belts。"),
+            new("Class", "物品类别", ConditionValueKind.Text, true, null, "对应游戏内的物品类别，例如 Stackable Currency、Belts。"),
             new("BaseType", "物品名称", ConditionValueKind.Text, true, null, "物品的英文内部名，界面显示为国服中文名。"),
             new("Rarity", "稀有度", ConditionValueKind.Enumeration, false, Rarities, "普通 / 魔法 / 稀有 / 传奇。"),
             new("ItemLevel", "物品等级", ConditionValueKind.Number, false, null, "物品等级（ilvl）：决定装备可出现的词缀阶级，高等级底材常用条件，不等于掉落等级。"),
@@ -107,6 +108,9 @@ namespace Poe2FilterEditor.Models
             new("GemLevel", "宝石等级", ConditionValueKind.Number, false, null, "未切割宝石的等级。"),
             new("StackSize", "堆叠数量", ConditionValueKind.Number, false, null, "可堆叠物品的数量。"),
             new("Quality", "品质", ConditionValueKind.Number, false, null, "物品品质百分比。"),
+            new("BaseArmour", "基础护甲", ConditionValueKind.Number, false, null, "物品基础护甲值（未计算品质加成前的底子护甲，0 常用于排除无护甲底子）。"),
+            new("BaseEvasion", "基础闪避", ConditionValueKind.Number, false, null, "物品基础闪避值。"),
+            new("BaseEnergyShield", "基础能量护盾", ConditionValueKind.Number, false, null, "物品基础能量护盾值。"),
             new("WaystoneTier", "引路石阶级", ConditionValueKind.Number, false, null, "引路石的阶级。"),
             new("MapTier", "地图阶级", ConditionValueKind.Number, false, null, "地图阶级。"),
             new("LinkedSockets", "已连接插槽", ConditionValueKind.Number, false, null, "最大连接插槽数。"),
@@ -145,7 +149,7 @@ namespace Poe2FilterEditor.Models
             new("PlayAlertSound", "内置提示音", "游戏内置音效 ID（如 1~16），可附加音量 0~300"),
             new("CustomAlertSound", "自定义音效", "音效文件路径，可附加音量"),
             new("CustomAlertSoundOptional", "自定义音效（可选）", "音效文件缺失时静默"),
-            new("DisableDropSound", "关闭掉落音", "无参数"),
+            new("DisableDropSound", "关闭掉落音", "可带 True/False，省略时等同 True"),
             new("EnableDropSound", "开启掉落音", "无参数"),
             new("Continue", "继续匹配（Continue）", "命中后仍继续向下匹配其它规则（用于叠加颜色/音效），会打破「首条命中即停止」规则")
         };
@@ -230,6 +234,8 @@ namespace Poe2FilterEditor.Models
             "cross" => "十字",
             "moon" => "月牙",
             "pentagon" => "五边形",
+            "upsidedownhouse" => "倒屋形",
+            "kite" => "风筝形",
             _ => shape
         };
     }

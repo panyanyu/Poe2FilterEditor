@@ -9,7 +9,8 @@
     避免职业页附带的技能链接、关联推荐装备混入基底表。
     基底与传奇分开采集，传奇的基底必须能在基底表中找到。
 
-    页面会缓存到临时目录，重复运行时不会重复下载（-CacheDir 可指定缓存目录，-Refresh 强制重新抓取）。
+    页面会缓存到临时目录，默认 24 小时内复用（-CacheMaxAgeHours 可调整小时数，-1 表示永不过期，-Refresh 强制重抓）。
+    输出使用 JSON 序列化器并原子替换目标文件，特殊字符自动转义，父目录不存在时自动创建。
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File tools\refresh-item-names.ps1
@@ -21,6 +22,8 @@
 param(
     [string]$OutputPath,
     [string]$CacheDir = (Join-Path $env:TEMP 'poe2db-cache-1.0'),
+    [string]$DataVersion = '1.0',
+    [double]$CacheMaxAgeHours = 24,
     [switch]$Refresh
 )
 
@@ -33,7 +36,8 @@ if ([string]::IsNullOrWhiteSpace($OutputPath)) {
 
 New-Item -ItemType Directory -Force -Path $CacheDir | Out-Null
 
-$dataVersion = '1.0'
+if ([string]::IsNullOrWhiteSpace($DataVersion)) { throw 'DataVersion 不能为空。' }
+$dataVersion = $DataVersion
 
 # 需要抓取的类别页：
 #   Page   poe2db 页面名
@@ -130,7 +134,13 @@ $manualUniques = @(
 
 function Get-PageHtml([string]$locale, [string]$page) {
     $file = Join-Path $CacheDir ($locale + '_' + $page + '.html')
-    if ($Refresh -or -not (Test-Path $file) -or (Get-Item $file).Length -lt 20000) {
+    $needDownload = $Refresh -or -not (Test-Path $file) -or (Get-Item $file).Length -lt 20000
+    if (-not $needDownload -and $CacheMaxAgeHours -ge 0) {
+        $ageHours = ((Get-Date) - (Get-Item $file).LastWriteTime).TotalHours
+        if ($ageHours -gt $CacheMaxAgeHours) { $needDownload = $true }
+    }
+
+    if ($needDownload) {
         $tmp = $file + '.part'
         $ok = $false
         for ($attempt = 1; $attempt -le 6 -and -not $ok; $attempt++) {
@@ -223,14 +233,27 @@ foreach ($spec in $pageSpecs) {
             if ($text.Length -eq 0 -or $text -match '^\[DNT') { continue }
 
             if (-not $bases.ContainsKey($slug)) {
-                $bases[$slug] = @{ en = ''; cn = ''; classEn = $classEn }
+                $bases[$slug] = @{ en = ''; cn = ''; classEn = $classEn; classes = @($classEn) }
             }
             $entry = $bases[$slug]
+            if ($entry.classes -notcontains $classEn) {
+                $entry.classes += $classEn
+            }
             if ($locale -eq 'cn') { $entry.cn = $text } else { $entry.en = $text }
         }
     }
 
     Write-Host ("{0,-22} bases={1} uniques={2}" -f $spec.Page, $bases.Count, $uniques.Count)
+}
+
+# 同一 slug 出现在多个类别页时按明确优先级选择主类别（避免宽泛 Currency 抢在 Stackable Currency / 具体装备前）。
+function Get-ClassPriority([string]$className) {
+    switch ($className) {
+        'Currency' { return 100 }
+        'Stackable Currency' { return 60 }
+        'Augment' { return 20 }
+        default { return 0 }
+    }
 }
 
 # 合并：只保留中英文都拿到的条目
@@ -239,10 +262,29 @@ foreach ($key in ($bases.Keys | Sort-Object)) {
     $b = $bases[$key]
     if ($b.en -eq '' -or $b.cn -eq '' -or $b.en -match '^\[DNT') { continue }
     if ($items.Contains($b.en)) { continue }
-    $items[$b.en] = [pscustomobject]@{ en = $b.en; cn = $b.cn; class = $b.classEn }
+    $chosenClass = $b.classes | Sort-Object @{ Expression = { Get-ClassPriority $_ } }, @{ Expression = { $_ } } | Select-Object -First 1
+    $items[$b.en] = [pscustomobject]@{ en = $b.en; cn = $b.cn; class = $chosenClass }
 }
 foreach ($m in $manualItems) {
     if (-not $items.Contains($m.en)) { $items[$m.en] = [pscustomobject]$m }
+}
+
+# 合并随仓库维护的补充种子（传承宝石、技能/辅助宝石、钥匙与低频类别等分类页抓不全的条目）。
+$supplementClasses = @()
+$supplementPath = Join-Path $PSScriptRoot 'item-supplements.json'
+if (Test-Path $supplementPath) {
+    $supplement = Get-Content -Raw -Encoding UTF8 $supplementPath | ConvertFrom-Json
+    foreach ($cls in $supplement.classes) {
+        if (-not [string]::IsNullOrWhiteSpace($cls.en)) {
+            if (-not $classCn.ContainsKey($cls.en)) { $classCn[$cls.en] = $cls.cn }
+            $supplementClasses += [string]$cls.en
+        }
+    }
+    foreach ($it in $supplement.items) {
+        if (-not [string]::IsNullOrWhiteSpace($it.en) -and -not $items.Contains($it.en)) {
+            $items[$it.en] = [pscustomobject]@{ en = $it.en; cn = $it.cn; class = $it.class }
+        }
+    }
 }
 
 $uniqueRows = @()
@@ -274,7 +316,8 @@ $usedClasses = @{}
 foreach ($i in $items.Values) { $usedClasses[$i.class] = $true }
 
 $classes = @()
-foreach ($name in ($usedClasses.Keys | Sort-Object)) {
+$allClassNames = @($usedClasses.Keys) + @($supplementClasses) | Sort-Object -Unique
+foreach ($name in $allClassNames) {
     $cn = if ($classCn.ContainsKey($name)) { $classCn[$name] } else { $name }
     $classes += [pscustomobject]@{ en = $name; cn = $cn }
 }
@@ -282,32 +325,33 @@ foreach ($name in ($usedClasses.Keys | Sort-Object)) {
 $itemsSorted = $items.Values | Sort-Object class, cn
 $uniquesSorted = $uniqueRows | Sort-Object { $_.cn }
 
-$sb = New-Object System.Text.StringBuilder
-$null = $sb.AppendLine('{')
-$null = $sb.AppendLine('  "version": "' + $dataVersion + '",')
-$null = $sb.AppendLine('  "source": "国服译名 + 基底/传奇数据取自 poe2db.cn 与 poe2db.us（流亡2编年史），' + (Get-Date -Format 'yyyy-MM') + ' 抓取",')
-$null = $sb.AppendLine('  "classes": [')
-for ($i = 0; $i -lt $classes.Count; $i++) {
-    $c = $classes[$i]
-    $tail = if ($i -lt $classes.Count - 1) { ',' } else { '' }
-    $null = $sb.AppendLine('    { "en": "' + $c.en + '", "cn": "' + $c.cn + '" }' + $tail)
+$payload = [ordered]@{
+    version = $dataVersion
+    source = "国服译名 + 基底/传奇数据取自 poe2db.tw（与 poe2db.cn / poe2db.us 同源）的 cn/us 页面，$(Get-Date -Format 'yyyy-MM') 抓取"
+    classes = @($classes | ForEach-Object { @{ en = [string]$_.en; cn = [string]$_.cn } })
+    items = @($itemsSorted | ForEach-Object { @{ en = [string]$_.en; cn = [string]$_.cn; class = [string]$_.class } })
+    uniques = @($uniquesSorted | ForEach-Object { @{ en = [string]$_.en; cn = [string]$_.cn; base = [string]$_.base; baseCn = [string]$_.baseCn } })
 }
-$null = $sb.AppendLine('  ],')
-$null = $sb.AppendLine('  "items": [')
-for ($i = 0; $i -lt $itemsSorted.Count; $i++) {
-    $it = $itemsSorted[$i]
-    $tail = if ($i -lt $itemsSorted.Count - 1) { ',' } else { '' }
-    $null = $sb.AppendLine('    { "en": "' + $it.en + '", "cn": "' + $it.cn + '", "class": "' + $it.class + '" }' + $tail)
-}
-$null = $sb.AppendLine('  ],')
-$null = $sb.AppendLine('  "uniques": [')
-for ($i = 0; $i -lt $uniquesSorted.Count; $i++) {
-    $u = $uniquesSorted[$i]
-    $tail = if ($i -lt $uniquesSorted.Count - 1) { ',' } else { '' }
-    $null = $sb.AppendLine('    { "en": "' + $u.en + '", "cn": "' + $u.cn + '", "base": "' + $u.base + '", "baseCn": "' + $u.baseCn + '" }' + $tail)
-}
-$null = $sb.AppendLine('  ]')
-$null = $sb.Append('}')
 
-[System.IO.File]::WriteAllText($OutputPath, $sb.ToString(), (New-Object System.Text.UTF8Encoding($false)))
+# 用内置序列化器正确转义引号/反斜杠/控制字符，再把非 ASCII 的 \uXXXX 还原为可读中文（保持 JSON 合法）。
+$json = ConvertTo-Json -InputObject $payload -Depth 5
+$json = [regex]::Replace($json, '(?<!\\)\\u([0-9a-fA-F]{4})', {
+    param($m)
+    [char][Convert]::ToInt32($m.Groups[1].Value, 16)
+})
+
+$outDir = Split-Path -Parent $OutputPath
+if (-not [string]::IsNullOrWhiteSpace($outDir) -and -not (Test-Path $outDir)) {
+    New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+}
+
+$tmpOut = Join-Path $outDir ('.' + (Split-Path -Leaf $OutputPath) + '.' + $PID + '.tmp')
+try {
+    [System.IO.File]::WriteAllText($tmpOut, $json, (New-Object System.Text.UTF8Encoding($false)))
+    Move-Item -Force $tmpOut $OutputPath
+}
+finally {
+    if (Test-Path $tmpOut) { Remove-Item -Force $tmpOut }
+}
+
 Write-Host ("写入 {0}：基底 {1} 条，传奇 {2} 件，类别 {3} 个" -f $OutputPath, $itemsSorted.Count, $uniquesSorted.Count, $classes.Count)

@@ -28,10 +28,10 @@
     <None Include="..\Poe2FilterEditor\Resources\items.json" Link="Resources\items.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
-    <None Include="..\Poe2FilterEditor\xx-0.4.filter" Link="xx-0.4.filter">
+    <None Include="..\Poe2FilterEditor\Samples\xx-0.4.filter" Link="xx-0.4.filter">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
-    <None Include="..\Poe2FilterEditor\xx-1.0.filter" Link="xx-1.0.filter">
+    <None Include="..\Poe2FilterEditor\Samples\xx-1.0.filter" Link="xx-1.0.filter">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
   </ItemGroup>

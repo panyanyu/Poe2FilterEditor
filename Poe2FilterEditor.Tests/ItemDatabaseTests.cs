@@ -328,12 +328,12 @@ namespace Poe2FilterEditor.Tests
         public void 未知类别会给出警告()
         {
             var database = CreateDatabase();
-            const string text = "Show\n    Class \"Helmet\"\n    BaseType \"Heavy Belt\"\n";
+            const string text = "Show\n    Class \"HelmetXYZ\"\n    BaseType \"Heavy Belt\"\n";
             var document = FilterParser.Parse(text, null);
 
             var issues = ValidationService.Validate(document, database, null);
 
-            Assert.Contains(issues, i => i.Severity == IssueSeverity.Warning && i.Message.Contains("Helmet"));
+            Assert.Contains(issues, i => i.Severity == IssueSeverity.Warning && i.Message.Contains("HelmetXYZ"));
         }
 
         [Fact]

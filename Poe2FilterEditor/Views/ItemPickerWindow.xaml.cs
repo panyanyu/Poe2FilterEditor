@@ -68,7 +68,7 @@ namespace Poe2FilterEditor.Views
 
             if (count == 0 && !_vm.IsManageMode)
             {
-                MessageBox.Show("请至少勾选一项（单击列表整行任意位置即可勾选）。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+                Poe2FilterEditor.Services.UserPromptService.Show("请至少勾选一项（单击列表整行任意位置即可勾选）。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
@@ -81,7 +81,7 @@ namespace Poe2FilterEditor.Views
         {
             if (_vm.Rows.Count > 50)
             {
-                var confirm = MessageBox.Show(
+                var confirm = Poe2FilterEditor.Services.UserPromptService.Show(
                     $"当前未加窄筛选，共 {_vm.Rows.Count} 项，全选后会在规则里生成很长的物品列表。\n\n确定要全部选中吗？（建议先在上方输入关键字或选择类别缩小范围）",
                     "大批量选择确认",
                     MessageBoxButton.YesNo,
@@ -111,7 +111,7 @@ namespace Poe2FilterEditor.Views
                     return;
                 }
 
-                element = VisualTreeHelper.GetParent(element);
+                element = element is Visual ? VisualTreeHelper.GetParent(element) : null;
             }
 
             var container = FindAncestor<ListBoxItem>(source);

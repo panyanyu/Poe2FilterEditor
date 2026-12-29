@@ -1,0 +1,735 @@
+{
+  "version": "1.0.3b-supplement",
+  "notes": "从 NeverSink 1.0.3b 反向核对 poe2db cn/us 物品页与游戏 Class 字段的补充映射；refresh-item-names.ps1 重抓后会合并此文件。",
+  "classes": [
+    {
+      "en": "Breachstones",
+      "cn": "裂隙石"
+    },
+    {
+      "en": "Expedition Logbook",
+      "cn": "先祖秘藏日志"
+    },
+    {
+      "en": "Fishing Rods",
+      "cn": "鱼竿"
+    },
+    {
+      "en": "Instance Local Items",
+      "cn": "副本本地物品"
+    },
+    {
+      "en": "Quest Items",
+      "cn": "任务物品"
+    },
+    {
+      "en": "Skill Gems",
+      "cn": "技能宝石"
+    },
+    {
+      "en": "Support Gems",
+      "cn": "辅助宝石"
+    },
+    {
+      "en": "Wombgifts",
+      "cn": "孕育赠礼"
+    }
+  ],
+  "items": [
+    {
+      "en": "Ahn's Citadel",
+      "cn": "汉恩的城塞",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Ailith's Chimes",
+      "cn": "艾利丝钟琴",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Alchemy Shard",
+      "cn": "点金石碎片",
+      "class": "Stackable Currency"
+    },
+    {
+      "en": "Amanamu's Tithe",
+      "cn": "阿曼娜姆的奉纳",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Animus Exchange",
+      "cn": "命源交换",
+      "class": "Skill Gems"
+    },
+    {
+      "en": "Animus Splinters",
+      "cn": "命源碎片",
+      "class": "Skill Gems"
+    },
+    {
+      "en": "Arakaali's Lust",
+      "cn": "阿拉卡力的欲望",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Arbiter's Ignition",
+      "cn": "仲裁官的点燃",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Arbiter's Reach",
+      "cn": "仲裁官之握",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Arjun's Medal",
+      "cn": "阿尔琼的勋章",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Atalui's Bloodletting",
+      "cn": "阿图鲁伊的放血术",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Atziri's Allure",
+      "cn": "阿兹里的魅惑",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Atziri's Call",
+      "cn": "阿兹里的呼唤",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Atziri's Communion",
+      "cn": "阿兹里的圣礼",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Atziri's Impatience",
+      "cn": "阿兹里的焦躁",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Banded Wombgift",
+      "cn": "束带孕育赠礼",
+      "class": "Wombgifts"
+    },
+    {
+      "en": "Bat Idol",
+      "cn": "蝠影雕像",
+      "class": "Augment"
+    },
+    {
+      "en": "Bhatair's Vengeance",
+      "cn": "巴蒂尔的复仇",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Bitter Dead",
+      "cn": "苦涩死亡",
+      "class": "Skill Gems"
+    },
+    {
+      "en": "Bloodbound Essence",
+      "cn": "血誓精华",
+      "class": "Stackable Currency"
+    },
+    {
+      "en": "Breachlord's Amalgam",
+      "cn": "裂隙领主的融合体",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Breachlord's Rift",
+      "cn": "裂隙领主的分歧",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Breachstone",
+      "cn": "裂隙石",
+      "class": "Breachstones"
+    },
+    {
+      "en": "Bronze Key",
+      "cn": "青铜钥匙",
+      "class": "Stackable Currency"
+    },
+    {
+      "en": "Cirel's Cultivation",
+      "cn": "西雷尔的教化",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Concussive Runes",
+      "cn": "震荡符文",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Conductive Runes",
+      "cn": "导电符文",
+      "class": "Skill Gems"
+    },
+    {
+      "en": "Daresso's Passion",
+      "cn": "德瑞索的热情",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Darktongue's Reproach",
+      "cn": "黑舌训示",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Detonate Living",
+      "cn": "活体引爆",
+      "class": "Skill Gems"
+    },
+    {
+      "en": "Dialla's Desire",
+      "cn": "达拉的渴望",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Doedre's Undoing",
+      "cn": "德瑞的毁灭",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Dominus' Grasp",
+      "cn": "神主之握",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Dreamer's Knell",
+      "cn": "幻梦者的丧钟",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Einhar's Beastrite",
+      "cn": "伊恩哈尔的魔物仪式",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Enriched Bloodstone Amulet",
+      "cn": "凝血血岩项链",
+      "class": "Amulets"
+    },
+    {
+      "en": "Enriched Crimson Amulet",
+      "cn": "凝血赤红项链",
+      "class": "Amulets"
+    },
+    {
+      "en": "Eonyr's Thunder",
+      "cn": "伊奥尼尔的雷霆",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Esh's Prowess",
+      "cn": "艾许的骁勇",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Esh's Radiance",
+      "cn": "艾许的光辉",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Essence of the Sanguar",
+      "cn": "血兽精华",
+      "class": "Stackable Currency"
+    },
+    {
+      "en": "Eternal March",
+      "cn": "永恒行军",
+      "class": "Skill Gems"
+    },
+    {
+      "en": "Expedition Logbook",
+      "cn": "先祖秘藏日志",
+      "class": "Expedition Logbook"
+    },
+    {
+      "en": "Explosive Transmutation",
+      "cn": "烈性转化",
+      "class": "Skill Gems"
+    },
+    {
+      "en": "Fist of Kalguur",
+      "cn": "卡古兰之拳",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Fragments of the Past",
+      "cn": "往昔碎片",
+      "class": "Skill Gems"
+    },
+    {
+      "en": "Frostflame Nova",
+      "cn": "霜焰新星",
+      "class": "Skill Gems"
+    },
+    {
+      "en": "Garukhan's Resolve",
+      "cn": "格鲁坎的决心",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Gold Key",
+      "cn": "黄金钥匙",
+      "class": "Stackable Currency"
+    },
+    {
+      "en": "Greatwolf's Bane",
+      "cn": "巨狼克星",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Grim Pillars",
+      "cn": "阴森之柱",
+      "class": "Skill Gems"
+    },
+    {
+      "en": "Guatelitzi's Ablation",
+      "cn": "瓜铁雷兹的消融",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Hayoxi's Fulmination",
+      "cn": "海幽夏的诛罚",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Healing Runes",
+      "cn": "治疗符文",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Helbrym's Hide",
+      "cn": "赫尔布林的隐瞒",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Her Declaration",
+      "cn": "她的宣言",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Hollow Shell",
+      "cn": "虚空之壳",
+      "class": "Skill Gems"
+    },
+    {
+      "en": "Hyrri's Draw",
+      "cn": "西里之引",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Innocence's Ambition",
+      "cn": "无罪的野心",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Ixchel's Torment",
+      "cn": "伊克切尔的折磨",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Kalisa's Crescendo",
+      "cn": "卡莉莎的强音",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Kaom's Madness",
+      "cn": "冈姆的疯狂",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Khatal's Rejuvenation",
+      "cn": "卡哈塔的复苏",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Kulemak's Dominion",
+      "cn": "库勒马克的统治",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Kurgal's Leash",
+      "cn": "古加尔的缰绳",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Lavish Wombgift",
+      "cn": "丰裕孕育赠礼",
+      "class": "Wombgifts"
+    },
+    {
+      "en": "Leylines",
+      "cn": "地脉",
+      "class": "Skill Gems"
+    },
+    {
+      "en": "Lundara's Gale",
+      "cn": "兰拉之飓风",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Medved's Felling",
+      "cn": "梅德维德的砍伐",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Meginord's Pride",
+      "cn": "梅吉诺德的傲慢",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Morgana's Tempest",
+      "cn": "莫甘娜的暴风",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Mórrigan's Insight",
+      "cn": "莫丽根的洞察",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Ngamahu's Fire",
+      "cn": "努葛玛呼之火",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Oisín's Oath",
+      "cn": "奥辛之誓",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Olroth's Conviction",
+      "cn": "欧罗什的信念",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Olroth's Hubris",
+      "cn": "欧罗什的傲慢",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Ornate Wombgift",
+      "cn": "华丽孕育赠礼",
+      "class": "Wombgifts"
+    },
+    {
+      "en": "Paquate's Pact",
+      "cn": "帕夸特的契约",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Powered by Verisium",
+      "cn": "维金供能",
+      "class": "Skill Gems"
+    },
+    {
+      "en": "Prototype Seventeen",
+      "cn": "原型十七",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Rain of Blades",
+      "cn": "刀刃之雨",
+      "class": "Skill Gems"
+    },
+    {
+      "en": "Rakiata's Flow",
+      "cn": "拉其塔之流",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Ratha's Assault",
+      "cn": "拉莎的突袭",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Remnants of Kalguur",
+      "cn": "卡古兰残片",
+      "class": "Skill Gems"
+    },
+    {
+      "en": "Repulsion",
+      "cn": "斥退",
+      "class": "Skill Gems"
+    },
+    {
+      "en": "Revelatory Wombgift",
+      "cn": "启示孕育赠礼",
+      "class": "Wombgifts"
+    },
+    {
+      "en": "Rigwald's Ferocity",
+      "cn": "瑞佛的凶猛",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Romira's Requital",
+      "cn": "罗米拉的报复",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Runeforged Blades",
+      "cn": "符文之刃",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Runic Extraction",
+      "cn": "符文提取",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Runic Infusion",
+      "cn": "符文灌注",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Runic Reprieve",
+      "cn": "符文援护",
+      "class": "Skill Gems"
+    },
+    {
+      "en": "Scouring Flame",
+      "cn": "涤罪之火",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Seraph's Heart",
+      "cn": "炽天使之心",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Sevira's Devotion",
+      "cn": "塞维拉的虔诚",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Sevira's Malice",
+      "cn": "塞维拉的恶意",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Signet Wombgift",
+      "cn": "印戒孕育赠礼",
+      "class": "Wombgifts"
+    },
+    {
+      "en": "Silas' Hunger",
+      "cn": "希拉斯的饥渴",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Silver Key",
+      "cn": "白银钥匙",
+      "class": "Stackable Currency"
+    },
+    {
+      "en": "Sin's Lament",
+      "cn": "罪孽的悲叹",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Sione's Temper",
+      "cn": "西奥妮的怒火",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Skyfall",
+      "cn": "天降杀机",
+      "class": "Skill Gems"
+    },
+    {
+      "en": "Solerai's Spite",
+      "cn": "索瑞的怨怒",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Styrn's Ferocity",
+      "cn": "斯泰恩的凶残",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Styrn's Mountain",
+      "cn": "斯泰恩的山岳",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Tacati's Ire",
+      "cn": "塔卡提之怒",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Tangmazu's Thurible",
+      "cn": "唐玛祖的香炉",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Tasalio's Rhythm",
+      "cn": "塔萨里奥的律动",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Tawhoa's Tending",
+      "cn": "塔赫亚的照料",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Tecrod's Revenge",
+      "cn": "特克罗的复仇",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Thaumaturgic Flux (Level 1)",
+      "cn": "秘术溶剂（等级1）",
+      "class": "Stackable Currency"
+    },
+    {
+      "en": "Thaumaturgic Flux (Level 2)",
+      "cn": "秘术溶剂（等级2）",
+      "class": "Stackable Currency"
+    },
+    {
+      "en": "Thaumaturgic Flux (Level 3)",
+      "cn": "秘术溶剂（等级3）",
+      "class": "Stackable Currency"
+    },
+    {
+      "en": "Thaumaturgic Flux (Level 4)",
+      "cn": "秘术溶剂（等级4）",
+      "class": "Stackable Currency"
+    },
+    {
+      "en": "Trickster's Shard",
+      "cn": "欺诈者碎片",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Triskelion Cascade",
+      "cn": "三耀辉轮",
+      "class": "Skill Gems"
+    },
+    {
+      "en": "Tul's Avalanche",
+      "cn": "托沃的雪崩",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Tul's Stillness",
+      "cn": "托沃的寂静",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Uhtred's Augury",
+      "cn": "乌崔德的占卜",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Uhtred's Constellation",
+      "cn": "乌崔德的星图",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Uhtred's Exodus",
+      "cn": "乌崔德的出走",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Uhtred's Omen",
+      "cn": "乌崔德的预兆",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Uhtred's Rite",
+      "cn": "乌崔德仪式",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Uruk's Smelting",
+      "cn": "厄罗克的熔炼术",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Uul-Netol's Embrace",
+      "cn": "乌尔尼多的拥抱",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Varashta's Blessing",
+      "cn": "瓦拉煞的祝福",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Verisium Manifestations",
+      "cn": "维金化形",
+      "class": "Skill Gems"
+    },
+    {
+      "en": "Vilenta's Propulsion",
+      "cn": "薇伦塔之推进",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Viridi's Lead",
+      "cn": "翠绿之引",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Voltaic Barrier",
+      "cn": "电能屏障",
+      "class": "Skill Gems"
+    },
+    {
+      "en": "Vorana's Siege",
+      "cn": "沃拉娜的围城",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Vruun's Aftermath",
+      "cn": "弗伦的余波",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Vruun's Inevitability",
+      "cn": "弗伦的必然",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Wardbound Minions",
+      "cn": "结界仆从",
+      "class": "Skill Gems"
+    },
+    {
+      "en": "Xibaqua's Rending",
+      "cn": "夏巴夸亚的撕裂",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Xoph's Pyre",
+      "cn": "索伏的葬火",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Zarokh's Refrain",
+      "cn": "扎洛卡的克制",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Zarokh's Revolt",
+      "cn": "扎洛卡的反叛",
+      "class": "Support Gems"
+    },
+    {
+      "en": "Zerphi's Infamy",
+      "cn": "泽佛伊的恶名",
+      "class": "Support Gems"
+    }
+  ]
+}

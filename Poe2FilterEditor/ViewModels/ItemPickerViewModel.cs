@@ -87,6 +87,8 @@ namespace Poe2FilterEditor.ViewModels
     {
         private readonly ItemDatabase _database;
         private readonly List<string> _selectedKeys = new();
+        private readonly HashSet<string> _selectedKeySet = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, string> _displayNameByKey = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, UniqueEntry> _uniquesByKey = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, ClassEntry> _classesByKey = new(StringComparer.OrdinalIgnoreCase);
         private string _searchText = string.Empty;
@@ -94,6 +96,7 @@ namespace Poe2FilterEditor.ViewModels
         private string _newNameEn = string.Empty;
         private string _newNameCn = string.Empty;
         private ClassEntry? _newClass;
+        private string _statusMessage = string.Empty;
 
         public ItemPickerViewModel(ItemDatabase database, PickerMode mode,
             IEnumerable<string>? initialSelectedKeys = null, bool manageExisting = false)
@@ -126,9 +129,10 @@ namespace Poe2FilterEditor.ViewModels
             {
                 foreach (var key in initialSelectedKeys.Where(k => !string.IsNullOrWhiteSpace(k)))
                 {
-                    if (_selectedKeys.All(k => !k.Equals(key.Trim(), StringComparison.OrdinalIgnoreCase)))
+                    var trimmed = key.Trim();
+                    if (_selectedKeySet.Add(trimmed))
                     {
-                        _selectedKeys.Add(key.Trim());
+                        _selectedKeys.Add(trimmed);
                     }
                 }
             }
@@ -170,18 +174,15 @@ namespace Poe2FilterEditor.ViewModels
         /// <summary>补录映射只对普通物品有意义。</summary>
         public bool ShowCustomEntry => Mode == PickerMode.Items;
 
-        public ObservableCollection<ItemPickRow> Rows { get; } = new();
+        public RangeObservableCollection<ItemPickRow> Rows { get; } = new();
 
         public ObservableCollection<ClassFilterOption> ClassFilters { get; } = new();
 
         public ObservableCollection<ClassEntry> NewClasses { get; }
 
         public ICommand ToggleAllCommand { get; }
-
         public ICommand ClearSelectionCommand { get; }
-
         public ICommand ClearAllSelectionCommand { get; }
-
         public ICommand AddCustomCommand { get; }
 
         public string SearchText
@@ -208,7 +209,6 @@ namespace Poe2FilterEditor.ViewModels
             }
         }
 
-        /// <summary>已选数量（包含被搜索/筛选暂时隐藏的条目）。</summary>
         public int SelectedCount => _selectedKeys.Count;
 
         public string SelectionSummary => SelectedCount == 0 ? "尚未选择" : $"已选择 {SelectedCount} 项";
@@ -227,16 +227,30 @@ namespace Poe2FilterEditor.ViewModels
             }
         }
 
-        public string SelectedNamesToolTip => _selectedKeys.Count == 0
-            ? string.Empty
-            : string.Join("\n", _selectedKeys.Select(DisplayNameOf));
+        public string SelectedNamesToolTip
+        {
+            get
+            {
+                if (_selectedKeys.Count == 0)
+                {
+                    return string.Empty;
+                }
+
+                var shown = _selectedKeys.Take(200).Select(DisplayNameOf).ToList();
+                if (_selectedKeys.Count > 200)
+                {
+                    shown.Add($"…… 其余 { _selectedKeys.Count - 200 } 项省略显示（共 {_selectedKeys.Count} 项）");
+                }
+
+                return string.Join("\n", shown);
+            }
+        }
 
         private string DisplayNameOf(string key)
         {
-            var row = Rows.FirstOrDefault(r => KeyOf(r).Equals(key, StringComparison.OrdinalIgnoreCase));
-            if (row != null)
+            if (_displayNameByKey.TryGetValue(key, out var cached))
             {
-                return row.Display;
+                return cached;
             }
 
             if (Mode == PickerMode.Items)
@@ -244,7 +258,7 @@ namespace Poe2FilterEditor.ViewModels
                 return _database.Lookup(key).NameCn;
             }
 
-            if (_classesByKey.TryGetValue(key, out var cls))
+            if (Mode == PickerMode.Classes && _classesByKey.TryGetValue(key, out var cls))
             {
                 return cls.Cn;
             }
@@ -276,24 +290,49 @@ namespace Poe2FilterEditor.ViewModels
             set => SetProperty(ref _newClass, value);
         }
 
-        public string StatusMessage { get; private set; } = string.Empty;
+        public string StatusMessage
+        {
+            get => _statusMessage;
+            private set => SetProperty(ref _statusMessage, value);
+        }
 
         public void Refresh()
         {
-            Rows.Clear();
+            var list = new List<ItemPickRow>();
+            var visibleKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var query = SearchText.Trim();
+
+            void Add(ItemPickRow row)
+            {
+                var key = KeyOf(row);
+                row.IsSelected = _selectedKeySet.Contains(key);
+                _displayNameByKey[key] = row.Display;
+                visibleKeys.Add(key);
+                row.PropertyChanged += (_, args) =>
+                {
+                    if (args.PropertyName != nameof(ItemPickRow.IsSelected))
+                    {
+                        return;
+                    }
+
+                    SetSelected(KeyOf(row), row.IsSelected);
+                    RaiseSelectionChanged();
+                };
+                list.Add(row);
+            }
 
             if (Mode == PickerMode.Classes)
             {
                 foreach (var cls in _database.Classes)
                 {
-                    if (!string.IsNullOrWhiteSpace(SearchText)
-                        && !cls.Cn.Contains(SearchText.Trim(), StringComparison.OrdinalIgnoreCase)
-                        && !cls.En.Contains(SearchText.Trim(), StringComparison.OrdinalIgnoreCase))
+                    if (query.Length > 0
+                        && !cls.Cn.Contains(query, StringComparison.OrdinalIgnoreCase)
+                        && !cls.En.Contains(query, StringComparison.OrdinalIgnoreCase))
                     {
                         continue;
                     }
 
-                    AddRow(new ItemPickRow(cls));
+                    Add(new ItemPickRow(cls));
                 }
             }
             else if (Mode == PickerMode.Uniques)
@@ -301,7 +340,7 @@ namespace Poe2FilterEditor.ViewModels
                 var classEn = SelectedClassFilter?.En;
                 foreach (var unique in _database.SearchUniques(SearchText, classEn))
                 {
-                    AddRow(new ItemPickRow(unique));
+                    Add(new ItemPickRow(unique));
                 }
             }
             else
@@ -309,72 +348,60 @@ namespace Poe2FilterEditor.ViewModels
                 var classEn = SelectedClassFilter?.En;
                 foreach (var entry in _database.Search(SearchText, classEn))
                 {
-                    AddRow(new ItemPickRow(entry));
+                    Add(new ItemPickRow(entry));
                 }
 
-                // 未收录的已选物品不会出现在内置库里，补到列表顶部让玩家看得见、也能取消勾选
+                // 未收录的已选物品补到列表顶部；用 HashSet 判存在，避免 O(已选 × 行数) 扫描。
                 var extraUnknown = _selectedKeys
-                    .Where(k => Rows.All(r => !KeyOf(r).Equals(k, StringComparison.OrdinalIgnoreCase)))
-                    .Where(k => string.IsNullOrWhiteSpace(SearchText)
-                                || k.Contains(SearchText.Trim(), StringComparison.OrdinalIgnoreCase))
+                    .Where(k => !visibleKeys.Contains(k))
+                    .Where(k => query.Length == 0 || k.Contains(query, StringComparison.OrdinalIgnoreCase))
                     .Where(k => SelectedClassFilter?.En == null || string.IsNullOrEmpty(_database.Lookup(k).ClassEn))
+                    .Select(k => new ItemPickRow(_database.Lookup(k)))
                     .ToList();
-                for (var i = extraUnknown.Count - 1; i >= 0; i--)
+                if (extraUnknown.Count > 0)
                 {
-                    AddRow(new ItemPickRow(_database.Lookup(extraUnknown[i])), insertAt: 0);
+                    list.InsertRange(0, extraUnknown);
+                    foreach (var row in extraUnknown)
+                    {
+                        _displayNameByKey[KeyOf(row)] = row.Display;
+                        row.IsSelected = true;
+                        row.PropertyChanged += (_, args) =>
+                        {
+                            if (args.PropertyName == nameof(ItemPickRow.IsSelected))
+                            {
+                                SetSelected(KeyOf(row), row.IsSelected);
+                                RaiseSelectionChanged();
+                            }
+                        };
+                    }
                 }
             }
 
+            Rows.ReplaceRange(list);
             RaiseSelectionChanged();
         }
 
         private static string KeyOf(ItemPickRow row) =>
             row.Item?.NameEn ?? row.Unique?.NameEn ?? row.Class?.En ?? row.Display;
 
-        private void AddRow(ItemPickRow row, int insertAt = -1)
-        {
-            // 用独立的选中集合记录状态，切换搜索/类别时勾选不会丢
-            row.IsSelected = _selectedKeys.Contains(KeyOf(row), StringComparer.OrdinalIgnoreCase);
-
-            row.PropertyChanged += (_, args) =>
-            {
-                if (args.PropertyName != nameof(ItemPickRow.IsSelected))
-                {
-                    return;
-                }
-
-                SetSelected(KeyOf(row), row.IsSelected);
-                RaiseSelectionChanged();
-            };
-
-            if (insertAt >= 0)
-            {
-                Rows.Insert(insertAt, row);
-            }
-            else
-            {
-                Rows.Add(row);
-            }
-        }
-
         private void SetSelected(string key, bool selected)
         {
             if (selected)
             {
-                if (!_selectedKeys.Contains(key, StringComparer.OrdinalIgnoreCase))
+                if (_selectedKeySet.Add(key))
                 {
                     _selectedKeys.Add(key);
                 }
             }
             else
             {
+                _selectedKeySet.Remove(key);
                 _selectedKeys.RemoveAll(k => k.Equals(key, StringComparison.OrdinalIgnoreCase));
             }
         }
 
         private void SetAll(bool selected)
         {
-            // 「全选当前 / 取消当前」只作用于当前筛选可见的 Rows，不动其它搜索里选中的项
             foreach (var row in Rows)
             {
                 row.IsSelected = selected;
@@ -383,7 +410,6 @@ namespace Poe2FilterEditor.ViewModels
             RaiseSelectionChanged();
         }
 
-        /// <summary>清空全部已选（包括当前被搜索/类别筛选隐藏起来的已选项）。</summary>
         public void ClearAllSelection()
         {
             foreach (var row in Rows)
@@ -392,10 +418,10 @@ namespace Poe2FilterEditor.ViewModels
             }
 
             _selectedKeys.Clear();
+            _selectedKeySet.Clear();
             RaiseSelectionChanged();
         }
 
-        /// <summary>搜索框按回车：勾选/取消当前第一条结果，而不是直接提交整窗。</summary>
         public bool ToggleFirstVisibleRow()
         {
             if (Rows.Count == 0)
@@ -428,7 +454,6 @@ namespace Poe2FilterEditor.ViewModels
                 ? Array.Empty<string>()
                 : _selectedKeys.Where(_classesByKey.ContainsKey).ToList();
 
-        /// <summary>未收录名称可以直接补录到用户映射表。</summary>
         public void AddCustom()
         {
             var nameEn = NewNameEn.Trim();
@@ -438,25 +463,39 @@ namespace Poe2FilterEditor.ViewModels
             }
 
             var classEn = NewClass?.En ?? SelectedClassFilter?.En ?? string.Empty;
-            _database.AddOrUpdateUserItem(nameEn, string.IsNullOrWhiteSpace(NewNameCn) ? nameEn : NewNameCn.Trim(), classEn);
-            StatusMessage = $"已补录并勾选：{nameEn}";
+            var nameCn = string.IsNullOrWhiteSpace(NewNameCn) ? nameEn : NewNameCn.Trim();
+            try
+            {
+                _database.AddOrUpdateUserItem(nameEn, nameCn, classEn);
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = $"补录失败（未写入用户映射文件）：{ex.Message}";
+                Poe2FilterEditor.Services.UserPromptService.Show(StatusMessage, "补录失败", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+                return;
+            }
 
             NewNameEn = string.Empty;
             NewNameCn = string.Empty;
-            Refresh();
 
+            // 如果当前搜索词会挡住刚补录的名称，先清空搜索再定位勾选，让用户立刻看到已勾选项。
+            Refresh();
             var row = Rows.FirstOrDefault(r => r.Item != null && r.Item.NameEn.Equals(nameEn, StringComparison.OrdinalIgnoreCase));
+            if (row == null)
+            {
+                SearchText = string.Empty;
+                Refresh();
+                row = Rows.FirstOrDefault(r => r.Item != null && r.Item.NameEn.Equals(nameEn, StringComparison.OrdinalIgnoreCase));
+            }
+
+            SetSelected(nameEn, true);
             if (row != null)
             {
                 row.IsSelected = true;
             }
-            else
-            {
-                SetSelected(nameEn, true);
-            }
 
+            StatusMessage = $"已补录并勾选：{nameEn}";
             RaiseSelectionChanged();
-            RaisePropertyChanged(nameof(StatusMessage));
         }
     }
 }

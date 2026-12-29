@@ -24,14 +24,20 @@ namespace Poe2FilterEditor.Models
 
         public List<FilterAction> Actions { get; } = new();
 
-        /// <summary>解析器无法识别的行（不含缩进），写回时原样输出，保证不丢内容。</summary>
+        /// <summary>解析器无法识别的行 / 规则内注释 / 规则内空白占位（与 BodyEntries 中的 Extra 同步）。</summary>
         public List<string> ExtraLines { get; } = new();
+
+        /// <summary>有序规则体条目。修改规则写回时优先按此顺序输出，保证注释与未知行位置不漂移。</summary>
+        public List<FilterBodyEntry> BodyEntries { get; } = new();
 
         /// <summary>原始文本行（含缩进），规则未被修改时原样写回。</summary>
         public List<string> OriginalLines { get; } = new();
 
         /// <summary>规则头（Show / Hide 行）上的行尾注释，例如 <c>Show    # 说明</c>。</summary>
         public string? HeaderComment { get; set; }
+
+        /// <summary>规则头是否存在行尾 #（包含空注释 #）。</summary>
+        public bool HasHeaderComment { get; set; }
 
         /// <summary>规则摘要（取自紧邻的注释行）。</summary>
         public string? Title { get; set; }
@@ -55,18 +61,31 @@ namespace Poe2FilterEditor.Models
             }
 
             var created = new FilterCondition(keyword);
-            Conditions.Add(created);
-            MarkModified();
+            AddCondition(created);
             return created;
+        }
+
+        public void AddCondition(FilterCondition condition)
+        {
+            Conditions.Add(condition);
+            InsertNewConditionEntry(condition);
+            MarkModified();
         }
 
         public void RemoveCondition(string keyword)
         {
-            var removed = Conditions.RemoveAll(c => c.Keyword.Equals(keyword, StringComparison.OrdinalIgnoreCase));
-            if (removed > 0)
+            var removed = Conditions
+                .Where(c => c.Keyword.Equals(keyword, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (removed.Count == 0)
             {
-                MarkModified();
+                return;
             }
+
+            Conditions.RemoveAll(c => c.Keyword.Equals(keyword, StringComparison.OrdinalIgnoreCase));
+            var removedSet = new HashSet<FilterCondition>(removed);
+            BodyEntries.RemoveAll(e => e.Kind == FilterBodyEntryKind.Condition && e.Condition != null && removedSet.Contains(e.Condition));
+            MarkModified();
         }
 
         /// <summary>设置单值条件；value 为 null/空则移除该条件。</summary>
@@ -78,8 +97,9 @@ namespace Poe2FilterEditor.Models
                 return;
             }
 
+            var existing = FindCondition(keyword);
             var condition = GetOrCreateCondition(keyword);
-            if (condition.Values.Count == 1 && condition.Values[0] == value)
+            if (existing != null && condition.Values.Count == 1 && condition.Values[0] == value)
             {
                 return;
             }
@@ -89,11 +109,11 @@ namespace Poe2FilterEditor.Models
             MarkModified();
         }
 
-        /// <summary>设置多值条件（Class / BaseType）。</summary>
+        /// <summary>设置多值条件（Class / BaseType）。只合并同名字段并保留首行比较符，不改写 != 等算符。</summary>
         public void SetConditionValues(string keyword, IEnumerable<string> values)
         {
             var list = values.Where(v => !string.IsNullOrWhiteSpace(v)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            var condition = FindCondition(keyword);
+            var matches = FindConditions(keyword).ToList();
 
             if (list.Count == 0)
             {
@@ -101,26 +121,36 @@ namespace Poe2FilterEditor.Models
                 return;
             }
 
-            // 同名条件可能有多行（如多行 BaseType）：合并写入第一条，并移除多余的同名条件，
-            // 避免界面看不到的行残留并继续限制匹配。
-            var firstIndex = condition == null ? -1 : Conditions.IndexOf(condition);
-            for (var i = Conditions.Count - 1; i >= 0; i--)
+            var changed = matches.Count > 1;
+            var condition = matches.FirstOrDefault();
+            if (condition == null)
             {
-                if (i != firstIndex && Conditions[i].Keyword.Equals(keyword, StringComparison.OrdinalIgnoreCase))
+                condition = new FilterCondition(keyword);
+                AddCondition(condition);
+            }
+            else
+            {
+                // 清理同名多余行（同时清理 BodyEntries 中的对应条目），合并进第一条。
+                var extra = matches.Skip(1).ToList();
+                if (extra.Count > 0)
                 {
-                    Conditions.RemoveAt(i);
+                    var extraSet = new HashSet<FilterCondition>(extra);
+                    Conditions.RemoveAll(c => extraSet.Contains(c));
+                    BodyEntries.RemoveAll(e => e.Kind == FilterBodyEntryKind.Condition && e.Condition != null && extraSet.Contains(e.Condition));
                 }
             }
 
-            condition = GetOrCreateCondition(keyword);
-            if (condition.Values.SequenceEqual(list, StringComparer.OrdinalIgnoreCase))
+            if (!condition.Values.SequenceEqual(list, StringComparer.OrdinalIgnoreCase))
             {
-                return;
+                condition.Values.Clear();
+                condition.Values.AddRange(list);
+                changed = true;
             }
 
-            condition.Values.Clear();
-            condition.Values.AddRange(list);
-            MarkModified();
+            if (changed)
+            {
+                MarkModified();
+            }
         }
 
         public FilterAction? GetAction(string keyword) =>
@@ -135,34 +165,188 @@ namespace Poe2FilterEditor.Models
             }
 
             var created = new FilterAction(keyword);
-            Actions.Add(created);
-            MarkModified();
+            AddAction(created);
             return created;
+        }
+
+        public void AddAction(FilterAction action)
+        {
+            Actions.Add(action);
+            InsertNewActionEntry(action);
+            MarkModified();
         }
 
         public void RemoveAction(string keyword)
         {
-            var removed = Actions.RemoveAll(a => a.Keyword.Equals(keyword, StringComparison.OrdinalIgnoreCase));
-            if (removed > 0)
+            var removed = Actions
+                .Where(a => a.Keyword.Equals(keyword, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (removed.Count == 0)
             {
-                MarkModified();
+                return;
             }
+
+            Actions.RemoveAll(a => a.Keyword.Equals(keyword, StringComparison.OrdinalIgnoreCase));
+            var removedSet = new HashSet<FilterAction>(removed);
+            BodyEntries.RemoveAll(e => e.Kind == FilterBodyEntryKind.Action && e.Action != null && removedSet.Contains(e.Action));
+            MarkModified();
         }
 
         public bool HasAction(string keyword) => GetAction(keyword) != null;
 
-        /// <summary>
-        /// 用于「规则重复」检测的签名。
-        /// </summary>
+        public void AddExtraLine(string text)
+        {
+            ExtraLines.Add(text);
+            BodyEntries.Add(FilterBodyEntry.ForExtra(text));
+            MarkModified();
+        }
+
+        public void RemoveExtraLineAt(int index)
+        {
+            if (index < 0 || index >= ExtraLines.Count)
+            {
+                return;
+            }
+
+            var value = ExtraLines[index];
+            ExtraLines.RemoveAt(index);
+            var entry = BodyEntries.FirstOrDefault(e => e.Kind == FilterBodyEntryKind.Extra && e.Text == value);
+            if (entry != null)
+            {
+                BodyEntries.Remove(entry);
+            }
+            MarkModified();
+        }
+
+        /// <summary>非空白的规则内原始语句（排除注释与空白占位），供通配判断、签名和搜索使用。</summary>
+        public IEnumerable<string> EffectiveExtraStatements() =>
+            ExtraLines.Where(e =>
+                !e.StartsWith(Services.FilterParser.BlankBodyLinePrefix, StringComparison.Ordinal)
+                && !string.IsNullOrWhiteSpace(e)
+                && !e.TrimStart().StartsWith("#", StringComparison.Ordinal));
+
+        /// <summary>深拷贝规则（含规则头注释、原始行顺序与未知行）。</summary>
+        public FilterRule Clone(bool modified = true)
+        {
+            var copy = new FilterRule
+            {
+                IsShow = IsShow,
+                IsDisabled = IsDisabled,
+                OriginallyDisabled = IsDisabled,
+                HeaderComment = HeaderComment,
+                HasHeaderComment = HasHeaderComment,
+                Title = Title,
+                LineNumber = LineNumber,
+                IsModified = modified
+            };
+
+            var conditionMap = new Dictionary<FilterCondition, FilterCondition>();
+            foreach (var c in Conditions)
+            {
+                var clone = c.Clone();
+                conditionMap[c] = clone;
+                copy.Conditions.Add(clone);
+            }
+
+            var actionMap = new Dictionary<FilterAction, FilterAction>();
+            foreach (var a in Actions)
+            {
+                var clone = a.Clone();
+                actionMap[a] = clone;
+                copy.Actions.Add(clone);
+            }
+
+            copy.ExtraLines.AddRange(ExtraLines);
+            foreach (var entry in BodyEntries)
+            {
+                switch (entry.Kind)
+                {
+                    case FilterBodyEntryKind.Condition when entry.Condition != null && conditionMap.TryGetValue(entry.Condition, out var cc):
+                        copy.BodyEntries.Add(FilterBodyEntry.ForCondition(cc));
+                        break;
+                    case FilterBodyEntryKind.Action when entry.Action != null && actionMap.TryGetValue(entry.Action, out var ac):
+                        copy.BodyEntries.Add(FilterBodyEntry.ForAction(ac));
+                        break;
+                    case FilterBodyEntryKind.Extra:
+                        copy.BodyEntries.Add(FilterBodyEntry.ForExtra(entry.Text));
+                        break;
+                }
+            }
+
+            foreach (var c in copy.Conditions.Where(c => !copy.BodyEntries.Any(e => ReferenceEquals(e.Condition, c))))
+            {
+                copy.BodyEntries.Add(FilterBodyEntry.ForCondition(c));
+            }
+
+            foreach (var a in copy.Actions.Where(a => !copy.BodyEntries.Any(e => ReferenceEquals(e.Action, a))))
+            {
+                copy.BodyEntries.Add(FilterBodyEntry.ForAction(a));
+            }
+
+            return copy;
+        }
+
+        /// <summary>用于「规则重复」检测的签名：包含未知原始语句，区分停用状态。</summary>
         public string Signature()
         {
-            var builder = new List<string> { IsShow ? "Show" : "Hide" };
-            foreach (var condition in Conditions.OrderBy(c => c.Keyword, StringComparer.Ordinal))
+            var builder = new List<string> { IsDisabled ? "Disabled" : IsShow ? "Show" : "Hide" };
+            foreach (var condition in Conditions.OrderBy(c => c.Keyword, StringComparer.OrdinalIgnoreCase))
             {
-                builder.Add($"{condition.Keyword}{condition.OpSymbol}[{string.Join(",", condition.Values.OrderBy(v => v, StringComparer.OrdinalIgnoreCase))}]");
+                builder.Add($"{condition.Keyword.ToUpperInvariant()}{condition.OpSymbol}[{string.Join(",", condition.Values.OrderBy(v => v, StringComparer.OrdinalIgnoreCase))}]");
+            }
+
+            foreach (var extra in EffectiveExtraStatements().Select(e => e.Trim()).OrderBy(e => e, StringComparer.Ordinal))
+            {
+                builder.Add("raw:" + extra);
             }
 
             return string.Join("|", builder);
+        }
+
+        private void InsertNewConditionEntry(FilterCondition condition)
+        {
+            var lastConditionIndex = -1;
+            for (var i = 0; i < BodyEntries.Count; i++)
+            {
+                if (BodyEntries[i].Kind == FilterBodyEntryKind.Condition)
+                {
+                    lastConditionIndex = i;
+                }
+            }
+
+            if (lastConditionIndex >= 0)
+            {
+                BodyEntries.Insert(lastConditionIndex + 1, FilterBodyEntry.ForCondition(condition));
+                return;
+            }
+
+            var firstActionIndex = BodyEntries.FindIndex(e => e.Kind == FilterBodyEntryKind.Action);
+            var index = firstActionIndex >= 0 ? firstActionIndex : BodyEntries.Count;
+            BodyEntries.Insert(index, FilterBodyEntry.ForCondition(condition));
+        }
+
+        private void InsertNewActionEntry(FilterAction action)
+        {
+            for (var i = BodyEntries.Count - 1; i >= 0; i--)
+            {
+                if (BodyEntries[i].Kind == FilterBodyEntryKind.Action)
+                {
+                    BodyEntries.Insert(i + 1, FilterBodyEntry.ForAction(action));
+                    return;
+                }
+            }
+
+            // 没有动作时放在最后一个条件之后、尾部说明注释之前。
+            for (var i = BodyEntries.Count - 1; i >= 0; i--)
+            {
+                if (BodyEntries[i].Kind == FilterBodyEntryKind.Condition)
+                {
+                    BodyEntries.Insert(i + 1, FilterBodyEntry.ForAction(action));
+                    return;
+                }
+            }
+
+            BodyEntries.Add(FilterBodyEntry.ForAction(action));
         }
     }
 }

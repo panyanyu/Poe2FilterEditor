@@ -101,7 +101,7 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
                 <TextBlock Grid.Column="0" Text="HEX" Style="{StaticResource FieldLabel}" />
-                <TextBox x:Name="HexBox" Grid.Column="1" Text="#FFFFFF" LostFocus="OnHexLostFocus" KeyDown="OnHexKeyDown" />
+                <TextBox x:Name="HexBox" Grid.Column="1" Text="#FFFFFF" LostFocus="OnHexLostFocus" KeyDown="OnHexKeyDown" ToolTip="支持 #RRGGBB 或 #AARRGGBB；回车只应用颜色，不会关闭窗口" />
             </Grid>
 
             <TextBlock Grid.Row="4" Text="常用配色（悬停看中文名称）" Style="{StaticResource SectionTitle}" Margin="0,0,0,8" />
@@ -111,7 +111,7 @@
             </ScrollViewer>
 
             <StackPanel Grid.Row="6" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-                <Button Content="取消" Click="OnCancel" Style="{StaticResource BaseButton}" Padding="18,7" Margin="0,0,8,0" />
+                <Button Content="取消" Click="OnCancel" Style="{StaticResource BaseButton}" Padding="18,7" Margin="0,0,8,0" IsCancel="True" />
                 <Button Content="确定" Click="OnConfirm" Style="{StaticResource PrimaryButton}" Padding="22,7" IsDefault="True" />
             </StackPanel>
         </Grid>

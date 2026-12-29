@@ -35,6 +35,9 @@ namespace Poe2FilterEditor.Models
 
         public string? InlineComment { get; set; }
 
+        /// <summary>是否存在行尾 #（即使 # 后没有文字）。</summary>
+        public bool HasInlineComment { get; set; }
+
         public ConditionDefinition? Definition =>
             FilterCatalog.TryGetCondition(Keyword, out var def) ? def : null;
 
@@ -60,7 +63,7 @@ namespace Poe2FilterEditor.Models
         public static CompareOp ParseOp(string token) => token switch
         {
             "=" or "==" => CompareOp.Equal,
-            "!=" => CompareOp.NotEqual,
+            "!" or "!=" => CompareOp.NotEqual,
             ">=" => CompareOp.GreaterOrEqual,
             "<=" => CompareOp.LessOrEqual,
             ">" => CompareOp.Greater,
@@ -73,7 +76,8 @@ namespace Poe2FilterEditor.Models
         public FilterCondition Clone() => new(Keyword, Op)
         {
             Values = new List<string>(Values),
-            InlineComment = InlineComment
+            InlineComment = InlineComment,
+            HasInlineComment = HasInlineComment
         };
 
         public override string ToString() => Values.Count == 0 ? Keyword : $"{Keyword} {string.Join(" ", Values)}";

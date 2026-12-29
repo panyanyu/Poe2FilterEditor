@@ -17,13 +17,21 @@ namespace Poe2FilterEditor.ViewModels
             IsComment = isComment;
         }
 
-        public string Text { get; }
+        public string Text { get; private set; }
 
-        public RuleViewModel? Rule { get; }
+        public RuleViewModel? Rule { get; private set; }
 
-        public bool IsComment { get; }
+        public bool IsComment { get; private set; }
 
         public bool IsRule => Rule != null;
+
+        public void UpdateContent(string text, RuleViewModel? rule, bool isComment)
+        {
+            Text = text;
+            Rule = rule;
+            IsComment = isComment;
+            RaisePropertyChanged(nameof(Text), nameof(Rule), nameof(IsRule), nameof(IsComment));
+        }
 
         public bool IsSelected
         {

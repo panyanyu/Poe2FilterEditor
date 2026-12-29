@@ -1,0 +1,115 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要发布/重发制品的已有 tag（例如 v1.0.4）'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+          cache: true
+          cache-dependency-path: '**/packages.lock.json'
+
+      - name: Verify tag matches csproj version
+        shell: pwsh
+        run: |
+          [xml]$proj = Get-Content "Poe2FilterEditor\Poe2FilterEditor.csproj" -Raw
+          $version = $proj.Project.PropertyGroup.Version | Select-Object -First 1
+          $expected = "v$version"
+          if ($env:RELEASE_TAG -ne $expected) {
+            throw "Tag '$env:RELEASE_TAG' does not match csproj Version '$expected'"
+          }
+
+      - name: Restore & build & test
+        run: |
+          dotnet restore Poe2FilterEditor.sln --locked-mode --nologo
+          dotnet build Poe2FilterEditor.sln -c Release --no-restore --nologo
+          dotnet test Poe2FilterEditor.sln -c Release --no-build --nologo
+
+      - name: Publish framework-dependent and self-contained (win-x64)
+        shell: pwsh
+        run: |
+          $csproj = "Poe2FilterEditor\Poe2FilterEditor.csproj"
+          dotnet publish $csproj -c Release -r win-x64 --self-contained false -o publish/framework --nologo
+          if ($LASTEXITCODE -ne 0) { throw "framework publish failed" }
+          dotnet publish $csproj -c Release -r win-x64 --self-contained true -o publish/selfcontained --nologo
+          if ($LASTEXITCODE -ne 0) { throw "selfcontained publish failed" }
+
+      - name: Package zips and SHA256 checksums
+        shell: pwsh
+        run: |
+          $tag = $env:RELEASE_TAG
+          $fwZip = "Poe2FilterEditor-$tag-win-x64-framework.zip"
+          $scZip = "Poe2FilterEditor-$tag-win-x64-selfcontained.zip"
+          Compress-Archive -Path "publish\framework\*" -DestinationPath $fwZip -CompressionLevel Optimal -Force
+          Compress-Archive -Path "publish\selfcontained\*" -DestinationPath $scZip -CompressionLevel Optimal -Force
+
+          $lines = @()
+          foreach ($zip in @($fwZip, $scZip)) {
+            $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+            $lines += "$hash  $zip"
+          }
+          $lines | Out-File -FilePath SHA256SUMS.txt -Encoding utf8
+
+          # 确认发布包内包含关键资源与示例，不包含旧 0.4 样例或第三方 NeverSink 文件
+          if (-not (Test-Path "publish\selfcontained\Samples\xx-1.0.filter")) { throw "Missing Samples\xx-1.0.filter in publish output" }
+          if (Test-Path "publish\selfcontained\xx-0.4.filter") { throw "Legacy xx-0.4.filter should not be in publish root" }
+
+      - name: Extract release notes from CHANGELOG.md
+        shell: pwsh
+        run: |
+          $ver = $env:RELEASE_TAG.TrimStart('v')
+          $raw = Get-Content "CHANGELOG.md" -Raw -Encoding UTF8
+          $pattern = "(?ms)^## \[$([regex]::Escape($ver))\].*?(?=^## \[|\z)"
+          $m = [regex]::Match($raw, $pattern)
+          $body = if ($m.Success) { $m.Value.Trim() } else { "See CHANGELOG.md for details of $ver." }
+          $tag = $env:RELEASE_TAG
+          $downloadLines = @(
+            '---',
+            '',
+            '## 下载说明',
+            ('- `Poe2FilterEditor-{0}-win-x64-selfcontained.zip`：推荐，解压即用（无需安装 .NET）' -f $tag),
+            ('- `Poe2FilterEditor-{0}-win-x64-framework.zip`：体积小，需先安装 [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0/runtime/desktop)' -f $tag),
+            '- `SHA256SUMS.txt`：两个压缩包的 SHA-256 校验值'
+          )
+          ($body + "`n`n" + ($downloadLines -join "`n")) | Out-File -FilePath release-notes-extracted.md -Encoding utf8
+
+      - name: Create or update GitHub Release and upload assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          $previousEap = $ErrorActionPreference
+          $ErrorActionPreference = 'Continue'
+          gh release view $tag --repo $env:GH_REPO *> $null
+          $releaseExists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = $previousEap
+
+          if ($releaseExists) {
+            gh release upload $tag Poe2FilterEditor-$tag-win-x64-framework.zip Poe2FilterEditor-$tag-win-x64-selfcontained.zip SHA256SUMS.txt --clobber --repo $env:GH_REPO
+          } else {
+            gh release create $tag Poe2FilterEditor-$tag-win-x64-framework.zip Poe2FilterEditor-$tag-win-x64-selfcontained.zip SHA256SUMS.txt --verify-tag --title "POE2 国服过滤器编辑器 $tag" --notes-file release-notes-extracted.md --repo $env:GH_REPO
+          }
+          if ($LASTEXITCODE -ne 0) { throw "gh release publish failed" }

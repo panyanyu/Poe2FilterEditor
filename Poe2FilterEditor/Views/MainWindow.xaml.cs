@@ -1,10 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -19,14 +21,22 @@ namespace Poe2FilterEditor.Views
         private readonly MainViewModel _vm;
         private MediaPlayer? _mediaPlayer;
         private double _lastPreviewWidth = 440;
+        private bool _committingEdits;
+        private FilterRule? _lastScrolledPreviewModel;
 
-        public MainWindow()
+        public MainWindow() : this(null)
+        {
+        }
+
+        /// <summary>允许注入 MainViewModel 便于自动化交互测试与预览；默认走应用正常启动流程。</summary>
+        public MainWindow(MainViewModel? viewModel)
         {
             InitializeComponent();
             Infrastructure.WindowChromeHelper.ApplyDarkTitleBar(this);
 
-            _vm = new MainViewModel();
+            _vm = viewModel ?? new MainViewModel();
             DataContext = _vm;
+            _vm.CommitPendingEdits = CommitPendingControlEdits;
             _vm.PropertyChanged += OnViewModelPropertyChanged;
 
             Loaded += OnLoaded;
@@ -36,15 +46,84 @@ namespace Poe2FilterEditor.Views
                 _mediaPlayer?.Stop();
                 _mediaPlayer?.Close();
                 _mediaPlayer = null;
+                _vm.PropertyChanged -= OnViewModelPropertyChanged;
+                _vm.CommitPendingEdits = null;
+                _vm.StopTimers(flushSettings: false);
             };
+        }
+
+        /// <summary>强制提交主窗口中所有 TextBox 的待更新绑定（包括 Delay 与 LostFocus 模式），供 Ctrl+S/撤销/关窗前调用。</summary>
+        internal void CommitPendingControlEdits()
+        {
+            if (_committingEdits)
+            {
+                return;
+            }
+
+            _committingEdits = true;
+            try
+            {
+                var boxes = new HashSet<TextBox>();
+                CollectTextBoxes(this, boxes);
+                if (Keyboard.FocusedElement is TextBox focused)
+                {
+                    boxes.Add(focused);
+                }
+
+                foreach (var box in boxes)
+                {
+                    BindingExpression? expression = box.GetBindingExpression(TextBox.TextProperty);
+                    expression?.UpdateSource();
+                }
+            }
+            finally
+            {
+                _committingEdits = false;
+            }
+        }
+
+        private static void CollectTextBoxes(DependencyObject node, HashSet<TextBox> result)
+        {
+            if (node is not Visual)
+            {
+                return;
+            }
+
+            var count = VisualTreeHelper.GetChildrenCount(node);
+            for (var i = 0; i < count; i++)
+            {
+                var child = VisualTreeHelper.GetChild(node, i);
+                if (child is TextBox tb)
+                {
+                    result.Add(tb);
+                }
+
+                CollectTextBoxes(child, result);
+            }
         }
 
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
-            if (_vm.Settings.WindowWidth > MinWidth && _vm.Settings.WindowHeight > MinHeight)
+            var workArea = SystemParameters.WorkArea;
+            if (_vm.Settings.WindowWidth >= MinWidth && _vm.Settings.WindowHeight >= MinHeight)
             {
-                Width = _vm.Settings.WindowWidth;
-                Height = _vm.Settings.WindowHeight;
+                Width = Math.Min(_vm.Settings.WindowWidth, workArea.Width);
+                Height = Math.Min(_vm.Settings.WindowHeight, workArea.Height);
+            }
+
+            if (_vm.Settings.WindowLeft is { } left && _vm.Settings.WindowTop is { } top)
+            {
+                var rect = new Rect(left, top, Width, Height);
+                if (rect.IntersectsWith(workArea))
+                {
+                    Left = left;
+                    Top = top;
+                }
+            }
+
+            if (_vm.Settings.WindowMaximized)
+            {
+                Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => WindowState = WindowState.Maximized));
             }
 
             RulesColumn.Width = new GridLength(Math.Clamp(_vm.Settings.RulesPaneWidth, 240, 560));
@@ -55,20 +134,26 @@ namespace Poe2FilterEditor.Views
 
         private void OnClosing(object? sender, CancelEventArgs e)
         {
+            _vm.PrepareForDocumentAction();
             if (!_vm.ConfirmDiscardChanges())
             {
                 e.Cancel = true;
                 return;
             }
 
-            _vm.Settings.WindowWidth = Width;
-            _vm.Settings.WindowHeight = Height;
+            var bounds = WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
+            _vm.Settings.WindowWidth = bounds.Width;
+            _vm.Settings.WindowHeight = bounds.Height;
+            _vm.Settings.WindowLeft = bounds.Left;
+            _vm.Settings.WindowTop = bounds.Top;
+            _vm.Settings.WindowMaximized = WindowState == WindowState.Maximized;
             _vm.Settings.RulesPaneWidth = RulesColumn.ActualWidth > 0 ? RulesColumn.ActualWidth : RulesColumn.Width.Value;
             if (!_vm.Settings.PreviewCollapsed)
             {
                 _vm.Settings.PreviewPaneWidth = PreviewColumn.ActualWidth > 0 ? PreviewColumn.ActualWidth : PreviewColumn.Width.Value;
             }
 
+            _vm.FlushSettings();
             SettingsService.Save(_vm.Settings);
         }
 
@@ -85,6 +170,7 @@ namespace Poe2FilterEditor.Views
 
         private void OnTogglePreviewPane(object sender, RoutedEventArgs e)
         {
+            CommitPendingControlEdits();
             if (!_vm.Settings.PreviewCollapsed)
             {
                 _lastPreviewWidth = PreviewColumn.ActualWidth > 0 ? PreviewColumn.ActualWidth : _lastPreviewWidth;
@@ -99,11 +185,15 @@ namespace Poe2FilterEditor.Views
         {
             if (e.PropertyName == nameof(MainViewModel.SelectedBlock) && _vm.SelectedBlock != null)
             {
-                PreviewList.ScrollIntoView(_vm.SelectedBlock);
+                var model = _vm.SelectedBlock.Rule?.Model;
+                if (model != null && !ReferenceEquals(model, _lastScrolledPreviewModel))
+                {
+                    _lastScrolledPreviewModel = model;
+                    PreviewList.ScrollIntoView(_vm.SelectedBlock);
+                }
             }
             else if (e.PropertyName == nameof(MainViewModel.SelectedEntry) && _vm.SelectedEntry != null)
             {
-                // 右栏点击文本 / 问题定位 / 撤销后反向把左栏选中项滚入可视区
                 var entry = _vm.SelectedEntry;
                 Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
                 {
@@ -123,6 +213,7 @@ namespace Poe2FilterEditor.Views
 
         private void OnClearSearch(object sender, RoutedEventArgs e)
         {
+            SearchBox.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
             _vm.SearchText = string.Empty;
             SearchBox.Focus();
         }
@@ -145,6 +236,7 @@ namespace Poe2FilterEditor.Views
 
             if (ctrl && e.Key == Key.S)
             {
+                CommitPendingControlEdits();
                 if (shift)
                 {
                     _vm.SaveAs();
@@ -158,11 +250,13 @@ namespace Poe2FilterEditor.Views
             }
             else if (ctrl && e.Key == Key.O)
             {
+                CommitPendingControlEdits();
                 _vm.OpenCommand.Execute(null);
                 e.Handled = true;
             }
             else if (ctrl && e.Key == Key.N)
             {
+                CommitPendingControlEdits();
                 _vm.NewCommand.Execute(null);
                 e.Handled = true;
             }
@@ -174,6 +268,7 @@ namespace Poe2FilterEditor.Views
             }
             else if (e.Key == Key.Escape && ReferenceEquals(Keyboard.FocusedElement, SearchBox))
             {
+                SearchBox.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
                 if (!string.IsNullOrEmpty(_vm.SearchText))
                 {
                     _vm.SearchText = string.Empty;
@@ -182,14 +277,17 @@ namespace Poe2FilterEditor.Views
                 RuleList.Focus();
                 e.Handled = true;
             }
-            else if (ctrl && e.Key == Key.Z && !inTextBox)
+            else if (ctrl && e.Key == Key.Z)
             {
-                _vm.UndoCommand.Execute(null);
+                // 输入框也统一走文档级撤销，避免 TextBox 原生栈与 VM 快照栈互相污染。
+                CommitPendingControlEdits();
+                RunUndoRedoPreservingCaret(isUndo: true);
                 e.Handled = true;
             }
-            else if (ctrl && e.Key == Key.Y && !inTextBox)
+            else if (ctrl && e.Key == Key.Y)
             {
-                _vm.RedoCommand.Execute(null);
+                CommitPendingControlEdits();
+                RunUndoRedoPreservingCaret(isUndo: false);
                 e.Handled = true;
             }
             else if (ctrl && e.Key == Key.D && !inTextBox)
@@ -197,16 +295,44 @@ namespace Poe2FilterEditor.Views
                 _vm.DuplicateRuleCommand.Execute(null);
                 e.Handled = true;
             }
-            else if (e.Key == Key.Delete && !inTextBox && Keyboard.FocusedElement is not ButtonBase)
+            else if (e.Key == Key.Delete && !inTextBox && Keyboard.FocusedElement is not ButtonBase
+                     && !(EditTabs.IsKeyboardFocusWithin))
             {
                 _vm.DeleteRuleCommand.Execute(null);
                 e.Handled = true;
             }
             else if (e.Key == Key.F5)
             {
+                CommitPendingControlEdits();
                 _vm.ReloadCommand.Execute(null);
                 e.Handled = true;
             }
+        }
+
+        private void RunUndoRedoPreservingCaret(bool isUndo)
+        {
+            var focusedBox = Keyboard.FocusedElement as TextBox;
+            var caretIndex = focusedBox?.CaretIndex ?? -1;
+
+            if (isUndo)
+            {
+                _vm.UndoCommand.Execute(null);
+            }
+            else
+            {
+                _vm.RedoCommand.Execute(null);
+            }
+
+            if (focusedBox == null)
+            {
+                return;
+            }
+
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+            {
+                focusedBox.Focus();
+                focusedBox.CaretIndex = Math.Clamp(caretIndex, 0, focusedBox.Text?.Length ?? 0);
+            }));
         }
 
         // ==================== 左栏列表交互 ====================
@@ -221,7 +347,6 @@ namespace Poe2FilterEditor.Views
             var item = FindAncestor<ListBoxItem>(source, RuleList);
             if (item?.DataContext is SectionEntry section)
             {
-                // 点击分组标题只折叠/展开，不抢占当前选中规则
                 _vm.ToggleSectionExpanded(section);
                 e.Handled = true;
             }
@@ -243,7 +368,6 @@ namespace Poe2FilterEditor.Views
 
         private void OnRuleListSelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            // 键盘上下键万一落到分组标题上，退回当前选中的规则
             if (RuleList.SelectedItem is SectionEntry)
             {
                 RuleList.SelectedItem = _vm.SelectedEntry;
@@ -342,7 +466,7 @@ namespace Poe2FilterEditor.Views
                 return true;
             }
 
-            MessageBox.Show("请先在左侧选择一条规则（或点击「＋ 新增规则」创建草稿）。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+            Poe2FilterEditor.Services.UserPromptService.Show("请先在左侧选择一条规则（或点击「＋ 新增规则」创建草稿）。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
             return false;
         }
 
@@ -362,6 +486,14 @@ namespace Poe2FilterEditor.Views
             }
         }
 
+        private void OnRemoveExtraLine(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button { Tag: int index })
+            {
+                _vm.RemoveExtraLineFromSelected(index);
+            }
+        }
+
         private static bool IsInsideButton(DependencyObject? node)
         {
             var current = node;
@@ -372,7 +504,7 @@ namespace Poe2FilterEditor.Views
                     return true;
                 }
 
-                current = VisualTreeHelper.GetParent(current);
+                current = current is Visual ? VisualTreeHelper.GetParent(current) : null;
             }
 
             return false;
@@ -393,7 +525,7 @@ namespace Poe2FilterEditor.Views
                     break;
                 }
 
-                current = VisualTreeHelper.GetParent(current);
+                current = current is Visual ? VisualTreeHelper.GetParent(current) : null;
             }
 
             return null;
@@ -409,6 +541,7 @@ namespace Poe2FilterEditor.Views
 
         private void PickColorFor(string keyword, Func<RuleViewModel, FilterColor> getter, Action<RuleViewModel, FilterColor> setter)
         {
+            CommitPendingControlEdits();
             var rule = _vm.SelectedRule;
             if (rule == null)
             {
@@ -498,6 +631,7 @@ namespace Poe2FilterEditor.Views
 
         private void OnPlaySound(object sender, RoutedEventArgs e)
         {
+            CommitPendingControlEdits();
             var rule = _vm.SelectedRule;
             if (rule == null)
             {
@@ -506,7 +640,7 @@ namespace Poe2FilterEditor.Views
 
             if (string.IsNullOrWhiteSpace(rule.SoundPath))
             {
-                MessageBox.Show(
+                Poe2FilterEditor.Services.UserPromptService.Show(
                     rule.HasBuiltinSound
                         ? $"这条规则当前使用的是游戏内置提示音（PlayAlertSound，ID {rule.BuiltinSoundId}），本地没有对应的音频文件可直接播放，请放进游戏后试听。\n\n如需在这里试听，请先在上方设置一个自定义音效文件路径。"
                         : "当前规则尚未设置提示音文件。请先选择自定义音效文件（内置提示音 ID 需在游戏内试听）。",
@@ -521,7 +655,7 @@ namespace Poe2FilterEditor.Views
 
             if (resolved == null || !File.Exists(resolved))
             {
-                MessageBox.Show("本地没有找到这个音效文件，无法试听。请检查路径或先在「设置」中指定音效根目录。", "试听", MessageBoxButton.OK, MessageBoxImage.Information);
+                Poe2FilterEditor.Services.UserPromptService.Show("本地没有找到这个音效文件，无法试听。请检查路径或先在「设置」中指定音效根目录。", "试听", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
@@ -532,10 +666,15 @@ namespace Poe2FilterEditor.Views
                 _mediaPlayer = new MediaPlayer { Volume = ComputePlayerVolume(rule.VolumeText) };
                 _mediaPlayer.Open(new Uri(Path.GetFullPath(resolved)));
                 _mediaPlayer.Play();
+
+                _ = int.TryParse(rule.VolumeText, out var volumePercent);
+                _vm.StatusMessage = volumePercent > 100
+                    ? $"正在试听（系统播放器上限 100%；规则设置的 {volumePercent}% 增强音量请在游戏内试听）"
+                    : $"正在试听自定义音效（音量 {volumePercent}%）";
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"播放失败：{ex.Message}", "试听", MessageBoxButton.OK, MessageBoxImage.Warning);
+                Poe2FilterEditor.Services.UserPromptService.Show($"播放失败：{ex.Message}", "试听", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
 
@@ -557,8 +696,10 @@ namespace Poe2FilterEditor.Views
 
         private void OnOpenSettings(object sender, RoutedEventArgs e)
         {
+            CommitPendingControlEdits();
             var window = new SettingsWindow(_vm) { Owner = this };
             window.ShowDialog();
+            _vm.FlushSettings();
         }
 
         private void OnShowIssues(object sender, RoutedEventArgs e)

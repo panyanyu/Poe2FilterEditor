@@ -28,6 +28,8 @@ namespace Poe2FilterEditor.Services
 
         public static string DefaultUserMappingFile => Path.Combine(AppDataDirectory, "items.user.json");
 
+        public static string BaselinesDirectory => Path.Combine(AppDataDirectory, "baselines");
+
         public static AppSettings Load()
         {
             try

@@ -2,6 +2,29 @@
 
 本文件记录所有重要版本变更。版本号与 `Poe2FilterEditor/Poe2FilterEditor.csproj` 中的 `<Version>` 保持一致，发布 tag 格式为 `vX.Y.Z`。
 
+## [1.0.5] - 2026-12-31
+
+### 修复（P0 规则语义与官方语法对齐）
+- **稀有度不再被压成单值**：属性面板稀有度改为多选标签 + 比较符下拉，保留 `Rarity Normal Magic` 等多值写法、原比较符与行尾注释；多条不同比较符的 `Rarity` 按算符分组显示，左栏副标题完整显示多值稀有度。设置单值兼容属性 `RarityValue` 不再影响分组界面。「＋添加传奇」在当前规则已有非纯 `Unique` 稀有度时自动复制外观新建一条启用的独立传奇规则并选中，原规则不动且一次撤销即可回退。
+- **BaseType / Class 按比较符分组编辑**：同名条件行按比较符分组展示标签、原文预览与提示，增删标签、编辑本组、清空本组或切换本组比较符只作用于该组条件实例，不再跨组压平首行算符；新增按实例移除条件（同步清理 `BodyEntries` 对应引用）保持原位与行尾注释。
+- **无空格比较符与词缀数量/插槽组合写回**：解析器支持 `ItemLevel>=65`、`BaseType=="..."` 与官方 `HasExplicitMod >=2 "of Haast"` 等算符紧贴值写法（仅针对已知条件关键字/条件行拆算符，不拆动作文件名参数）；写回时 `Class`/`BaseType` 仍规范加引号，`HasExplicitMod`/`HasEnchantment` 数字数量参数与 `Sockets`/`SocketGroup` 的 `5GGG` 不再被强制加引号；`Sockets` 校验支持 `5GGG` 及含 Delve `D` 的颜色组合。
+- **对齐官方禁用值、形状与新动作**：支持 `PlayEffect None`（光柱下拉可选关闭且不附加 Temp）、`MinimapIcon -1` 单参数关闭图标、`PlayAlertSound` / `PlayAlertSoundPositional` / `CustomAlertSound` 的 `None` 关闭；`CustomAlertSound` 支持英文分号分隔多文件随机播放并逐个校验扩展名与存在性，试听取列表中第一个本地存在的文件；`MinimapIcon` 补 `Raindrop`（雨滴）中文名与矢量几何；收录 `PlayAlertSoundPositional`、`DisableDropSoundIfAlertSound`、`EnableDropSoundIfAlertSound` 并纳入中文展示、参数校验与「移除全部提示音」范围。
+- **背景色 3 参默认 Alpha=240 精确对齐**：`SetBackgroundColor` 省略 Alpha 时按官方默认 240 读取与预览（边框/文字仍为 255）；原本 3 参且保持 240 时写简洁 3 参，显式 4 参 `255` 的背景色修改 RGB 后仍保留第 4 参，不会静默落回 240。
+- **Currency 类别误报清理**：`Currency` 在 1.0 中仍是有效类别（内置表含 2 条特殊通货），移出 `RetiredClasses` 废弃误报；`Shields` 拆分提示保留。
+
+### 新增与改进（P1 个人工作流与数据时效）
+- **其他条件/动作按实例可管**：布尔类其他条件给三态下拉、`Continue` 给专用开关，其余条件与动作支持内联单条文本编辑（解析通过才写回、原位替换实例、保留原行尾注释与周围相对顺序）与按实例移除（同名多行只删目标实例）；模型新增 `RemoveActionInstance`、`ReplaceConditionInstance`、`ReplaceActionInstance`。
+- **外部文件改动保护**：`FileSystemWatcher` + 磁盘 SHA-256 检测并忽略编辑器自身原子写入；本地干净自动重载且压入撤销栈，本地脏时确认（同一外部版本防重复弹窗），保存前发现外部冲突弹专用三按钮窗口（覆盖外部文件 / 重新载入 / 另存为新文件），绝不静默覆盖。撤销/重做栈同步保存与恢复工作文件路径。
+- **上游换版三方合并**：首次从磁盘打开自动把原始快照存到 `AppData\baselines`（不覆盖已有快照，另存继承原基线）；「合并新版上游…」窗口做整条规则级三方对比（标题注释末行优先匹配、条件+动作签名回退），自动合并未冲突的上游改动，逐条列出我的新增/修改/删除与双方冲突供选「用我的版本 / 用上游新版 / 跳过」并提供 M/U 双栏与基线原文对照；结果作为 `FilePath` 为空、保留上游编码/注释的新工作文档载入，不覆盖上游原文件，一次 `Ctrl+Z` 撤销可还原先前文档、路径与脏状态，保存时持久化新基线。
+- **导出音效与一键同步游戏**：导出到游戏目录默认同步复制相对音效（未变化跳过、防 `..`/盘符路径穿越）；新增「一键同步到游戏」记住 `GameExportTargetPath`（首次确认后免弹窗、不改当前工作路径、同步音效），并提供独立克隆文档写出避免改动工作文件状态。
+- **多选批量与拖拽打开**：左栏 `Extended` 多选自动剔除分组行、右键点已选行保持多选，支持批量设为显示/隐藏、启停与删除（一次撤销，单选行为不变，多选时移动命令禁用）；支持把 `.filter` 拖入窗口打开并先走未保存确认。
+- **已移除基底与改名一键替换**：官方 Removed 92 名中 91 个库内基底写入 `"removed": true`（种子与重抓脚本保留、用户覆盖不洗掉标记），选择器默认隐藏可勾选查看（灰徽标排末尾、管理已选仍可见），已有标签带「已移除」徽标与核对警告；官方 54 个改名项映射进 `FilterCatalog.RenamedBaseTypes`，命中旧名给可快速修复警告（不重复报未收录），问题面板提供单条「替换」与顶部「一键替换全部旧名」，保留算符注释并一次撤销。
+
+### 测试加固与测试隔离修复
+- **测试总数由 117 增至 157**（整体行覆盖率约 **75.5%**，CI 门禁 65%）：新增全规则强制 `MarkModified()` 重生成幂等与条件/动作零丢失（含本地真实 NeverSink 全量压力与当前 0 错误 / 6 警告 / 1 提示精确校准）、其他项实例编辑与删除、改名单条/批量替换、已移除选择与覆盖保留、三方合并各分支与窗口交互、外部改动干净/脏/保存四分支与真实 `FileSystemWatcher` 防抖、音效复制与防路径穿越/一键同步免弹窗、多选批量与拖拽确认等回归。
+- **修复测试隔离两处根因**：①`MainWindow` 在关闭与切换预览时原先绕过 `_persistSettings` 直接 `SettingsService.Save`，导致注入内存文本的非持久化 VM 也会写真实 `settings.json` 并干扰并行冒烟隔离测试——现已统一走受 `_persistSettings` 守卫的 `SaveWindowSettingsNow` / `FlushWindowSettings`；②xUnit 默认并行测试在 `Pump` 消息泵重入时会互相关闭对方窗口并争用静态弹窗 Handler——在 `WpfTestHost.cs` 声明程序集级 `CollectionBehavior(DisableTestParallelization = true)`，测试稳定串行执行。
+- **UI 冒烟覆盖新窗口**：`--ui-smoke` 新增 `MergeUpstreamWindow` 与 `ExternalConflictWindow` 创建/显示/关闭检查，保持独立临时 AppData 隔离。
+
 ## [1.0.4] - 2026-12-29
 
 ### 修复（规则正确性与数据安全）

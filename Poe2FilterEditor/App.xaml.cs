@@ -62,6 +62,14 @@ namespace Poe2FilterEditor
                     var settings = new SettingsWindow(viewModel);
                     settings.Show();
                     settings.Close();
+
+                    var mergeWindow = new MergeUpstreamWindow(viewModel);
+                    mergeWindow.Show();
+                    mergeWindow.Close();
+
+                    var conflictWindow = new ExternalConflictWindow("UI smoke conflict prompt");
+                    conflictWindow.Show();
+                    conflictWindow.Close();
                 }
 
                 // 验证冒烟隔离目录确实与真实配置目录不同且写入发生在隔离目录

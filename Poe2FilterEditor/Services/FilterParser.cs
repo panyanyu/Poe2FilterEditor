@@ -361,10 +361,41 @@ namespace Poe2FilterEditor.Services
             var rest = tokens.Skip(1).ToList();
             var op = CompareOp.Implicit;
 
-            if (rest.Count > 0 && Operators.Contains(rest[0]))
+            // 已知条件支持关键字与算符无空格连写（如 ItemLevel>=65、BaseType=="Divine Orb"）。
+            // 仅当关键字后紧跟算符起始字符时才拆，避免误拆未收录指令名或普通值。
+            if (!FilterCatalog.IsCondition(keyword) && !FilterCatalog.IsAction(keyword))
             {
-                op = FilterCondition.ParseOp(rest[0]);
-                rest = rest.Skip(1).ToList();
+                var attachedKeyword = FilterCatalog.Conditions
+                    .Select(c => c.Keyword)
+                    .OrderByDescending(k => k.Length)
+                    .FirstOrDefault(k => keyword.Length > k.Length
+                        && keyword.StartsWith(k, StringComparison.OrdinalIgnoreCase)
+                        && keyword[k.Length] is '=' or '!' or '>' or '<');
+                if (attachedKeyword != null)
+                {
+                    rest.Insert(0, keyword.Substring(attachedKeyword.Length));
+                    keyword = attachedKeyword;
+                }
+            }
+
+            // 只有条件才有比较符；动作首参数（如文件名 !=tag.mp3 或 a=b.mp3）绝不能按比较符拆分。
+            if (FilterCatalog.IsCondition(keyword) && rest.Count > 0)
+            {
+                if (Operators.Contains(rest[0]))
+                {
+                    op = FilterCondition.ParseOp(rest[0]);
+                    rest = rest.Skip(1).ToList();
+                }
+                else if (TrySplitAttachedOperator(rest[0], out var opToken, out var remainder))
+                {
+                    // 官方写法如 HasExplicitMod >=2 "of Haast"：算符与数字紧连在同一个 token 中。
+                    op = FilterCondition.ParseOp(opToken);
+                    rest = rest.Skip(1).ToList();
+                    if (remainder.Length > 0)
+                    {
+                        rest.Insert(0, remainder);
+                    }
+                }
             }
 
             if (FilterCatalog.IsCondition(keyword))
@@ -395,6 +426,28 @@ namespace Poe2FilterEditor.Services
 
             // 未收录的新版指令作为原始行原样保留（位置由 BodyEntries 固定），由校验/搜索/签名统一识别。
             AddParsedExtra(rule, content);
+        }
+
+        private static readonly string[] OperatorPrefixes =
+        {
+            "==", "!=", ">=", "<=", "=", "!", ">", "<"
+        };
+
+        private static bool TrySplitAttachedOperator(string token, out string opToken, out string remainder)
+        {
+            foreach (var candidate in OperatorPrefixes)
+            {
+                if (token.Length > candidate.Length && token.StartsWith(candidate, StringComparison.Ordinal))
+                {
+                    opToken = candidate;
+                    remainder = token.Substring(candidate.Length);
+                    return true;
+                }
+            }
+
+            opToken = string.Empty;
+            remainder = string.Empty;
+            return false;
         }
     }
 }

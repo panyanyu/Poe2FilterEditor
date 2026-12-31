@@ -21,26 +21,41 @@ namespace Poe2FilterEditor.Tests
             Path.Combine(Path.GetTempPath(), "poe2-reg-" + Guid.NewGuid().ToString("N") + extension);
 
         [Fact]
-        public void 三参数颜色透明度默认255且保存校验均不误报()
+        public void 三参数颜色按官方缺省Alpha读取且修改时保持语义不变()
         {
             RuleViewModelTests.RunSta(() =>
             {
                 var db = NewDatabase();
-                var rule = FilterParser.Parse("Show\n    BaseType == \"Divine Orb\"\n    SetBackgroundColor 0 50 0\n", null).Rules.Single();
+                var rule = FilterParser.Parse("Show\n    BaseType == \"Divine Orb\"\n    SetBackgroundColor 0 50 0\n    SetBorderColor 10 20 30\n", null).Rules.Single();
                 var vm = new RuleViewModel(rule, db, true);
 
-                Assert.Equal((byte)255, vm.BackgroundColor.A);
-                Assert.Equal("0 50 0 255", vm.BackgroundColor.ToRgbText());
+                // 官方缺省：背景 Alpha=240，边框/文字 Alpha=255。
+                Assert.Equal((byte)240, vm.BackgroundColor.A);
+                Assert.Equal("0 50 0 240", vm.BackgroundColor.ToRgbText());
+                Assert.Equal((byte)240, ((System.Windows.Media.SolidColorBrush)vm.BackgroundColorBrush).Color.A);
+                Assert.Equal((byte)255, vm.BorderColor.A);
 
-                vm.BackgroundColor = new FilterColor(1, 2, 3, 255);
+                // 3 参背景改 RGB 且保持缺省 240 -> 仍写简洁 3 参。
+                vm.BackgroundColor = new FilterColor(1, 2, 3, 240);
                 Assert.Equal(new[] { "1", "2", "3" }, rule.GetAction("SetBackgroundColor")!.Args);
 
-                vm.BackgroundColor = new FilterColor(1, 2, 3, 120);
-                Assert.Equal(new[] { "1", "2", "3", "120" }, rule.GetAction("SetBackgroundColor")!.Args);
+                // 用户要真正的 255 透明度 -> 必须写第 4 参，不能省略后落回 240。
+                vm.BackgroundColor = new FilterColor(1, 2, 3, 255);
+                Assert.Equal(new[] { "1", "2", "3", "255" }, rule.GetAction("SetBackgroundColor")!.Args);
+
+                // 原本显式 4 参 255 的背景改 RGB 时保留显式 255，不能变成缺省 240。
+                var explicitRule = FilterParser.Parse("Show\n    BaseType == \"Divine Orb\"\n    SetBackgroundColor 10 20 30 255\n", null).Rules.Single();
+                var explicitVm = new RuleViewModel(explicitRule, db, true);
+                explicitVm.BackgroundColor = new FilterColor(40, 50, 60, 255);
+                Assert.Equal(new[] { "40", "50", "60", "255" }, explicitRule.GetAction("SetBackgroundColor")!.Args);
+
+                // 边框默认 255 保持原行为。
+                vm.BorderColor = new FilterColor(4, 5, 6, 255);
+                Assert.Equal(new[] { "4", "5", "6" }, rule.GetAction("SetBorderColor")!.Args);
 
                 rule.SetConditionValue("ItemLevel", "50");
                 var issues = ValidationService.Validate(new FilterDocumentWithRule(rule).Document, db, null);
-                Assert.DoesNotContain(issues, i => i.Message.Contains("背景颜色") && i.Severity == IssueSeverity.Error);
+                Assert.DoesNotContain(issues, i => i.Message.Contains("颜色") && i.Severity == IssueSeverity.Error);
             });
         }
 
@@ -721,6 +736,443 @@ namespace Poe2FilterEditor.Tests
             }
 
             return string.Join("/", parts);
+        }
+
+        [Fact]
+        public void 多值稀有度保留全部标签比较符与行尾注释且取消勾选可清空本组()
+        {
+            RuleViewModelTests.RunSta(() =>
+            {
+                var db = NewDatabase();
+                var rule = FilterParser.Parse("Show\n    Rarity Normal Magic # 双稀有说明\n", null).Rules.Single();
+                var vm = new RuleViewModel(rule, db, true);
+
+                var group = Assert.Single(vm.RarityGroups);
+                Assert.Equal(CompareOp.Implicit, group.Op);
+                Assert.True(group.Options.Single(o => o.Value == "Normal").IsChecked);
+                Assert.True(group.Options.Single(o => o.Value == "Magic").IsChecked);
+                Assert.False(group.Options.Single(o => o.Value == "Rare").IsChecked);
+                Assert.Contains("普通+魔法", vm.Subline);
+
+                group.Options.Single(o => o.Value == "Rare").IsChecked = true;
+                var rarity = rule.FindCondition("Rarity")!;
+                Assert.Equal(CompareOp.Implicit, rarity.Op);
+                Assert.Equal(new[] { "Normal", "Magic", "Rare" }, rarity.Values);
+                Assert.Equal("双稀有说明", rarity.InlineComment);
+                Assert.Contains("Rarity Normal Magic Rare", vm.RuleText);
+
+                vm.RarityGroups.Single().Operator = "!=";
+                rarity = rule.FindCondition("Rarity")!;
+                Assert.Equal(CompareOp.NotEqual, rarity.Op);
+                Assert.Equal(new[] { "Normal", "Magic", "Rare" }, rarity.Values);
+                Assert.Contains("Rarity != Normal Magic Rare", vm.RuleText);
+
+                foreach (var rarityValue in new[] { "Rare", "Magic", "Normal" })
+                {
+                    vm.RarityGroups.Single().Options.Single(o => o.Value == rarityValue).IsChecked = false;
+                }
+
+                Assert.Null(rule.FindCondition("Rarity"));
+                Assert.Single(vm.RarityGroups); // 保留虚拟空组供下次勾选
+            });
+        }
+
+        [Fact]
+        public void 多条不同算符稀有度按组移除互不影响()
+        {
+            RuleViewModelTests.RunSta(() =>
+            {
+                var db = NewDatabase();
+                var rule = FilterParser.Parse("Show\n    Rarity >= Rare\n    Rarity != Magic\n", null).Rules.Single();
+                var vm = new RuleViewModel(rule, db, true);
+
+                Assert.Equal(2, vm.RarityGroups.Count);
+                var notEqualGroup = vm.RarityGroups.Single(g => g.Op == CompareOp.NotEqual);
+                notEqualGroup.Clear();
+
+                var remaining = Assert.Single(rule.FindConditions("Rarity"));
+                Assert.Equal(CompareOp.GreaterOrEqual, remaining.Op);
+                Assert.Equal(new[] { "Rare" }, remaining.Values);
+            });
+        }
+
+        [Fact]
+        public void 多条不同比较符的BaseType与Class增删和清空只作用于本组()
+        {
+            RuleViewModelTests.RunSta(() =>
+            {
+                var db = NewDatabase();
+                const string text =
+                    "Show\n" +
+                    "    BaseType == \"Divine Orb\" # 精确要\n" +
+                    "    BaseType != \"Mirror\"\n" +
+                    "    Class == \"Belts\"\n" +
+                    "    Class != \"Stackable Currency\"\n";
+                var rule = FilterParser.Parse(text, null).Rules.Single();
+                var vm = new RuleViewModel(rule, db, true);
+
+                Assert.Equal(2, vm.BaseTypeGroups.Count);
+                Assert.Equal(2, vm.ClassGroups.Count);
+
+                var eqGroup = vm.BaseTypeGroups.Single(g => g.Op == CompareOp.Equal);
+                eqGroup.AddValues(new[] { "Chaos Orb" });
+                Assert.Equal(2, rule.FindConditions("BaseType").Count());
+                var eqLine = rule.FindConditions("BaseType").Single(c => c.Op == CompareOp.Equal);
+                Assert.Equal(new[] { "Divine Orb", "Chaos Orb" }, eqLine.Values);
+                Assert.Equal("精确要", eqLine.InlineComment);
+
+                // 清空 == 组的剩余值时，绝不能把 != 组也一起删掉。
+                vm.BaseTypeGroups.Single(g => g.Op == CompareOp.Equal).RemoveValue("Divine Orb");
+                Assert.Single(vm.BaseTypeGroups.Single(g => g.Op == CompareOp.Equal).Values);
+                vm.BaseTypeGroups.Single(g => g.Op == CompareOp.Equal).RemoveValue("Chaos Orb");
+
+                var onlyBase = Assert.Single(rule.FindConditions("BaseType"));
+                Assert.Equal(CompareOp.NotEqual, onlyBase.Op);
+                Assert.Equal(new[] { "Mirror" }, onlyBase.Values);
+
+                // 改变本组比较符只改这一组。
+                vm.BaseTypeGroups.Single().Operator = "Implicit";
+                Assert.Equal(CompareOp.Implicit, rule.FindCondition("BaseType")!.Op);
+
+                vm.ClassGroups.Single(g => g.Op == CompareOp.Equal).RemoveValue("Belts");
+                var onlyClass = Assert.Single(rule.FindConditions("Class"));
+                Assert.Equal(CompareOp.NotEqual, onlyClass.Op);
+                Assert.Equal(new[] { "Stackable Currency" }, onlyClass.Values);
+            });
+        }
+
+        [Fact]
+        public void 界面追加同名不同算符条件后分组编辑并支持一次撤销恢复()
+        {
+            var vm = new MainViewModel("Show\n    BaseType == \"Divine Orb\"\n");
+            Assert.True(vm.SelectedRule!.TryAddLine("BaseType != \"Mirror\"", allowUnknown: false, out _));
+            Assert.Equal(2, vm.SelectedRule.BaseTypeGroups.Count);
+
+            var eqGroup = vm.SelectedRule.BaseTypeGroups.Single(g => g.Op == CompareOp.Equal);
+            vm.RemoveItemFromGroup(eqGroup, "Divine Orb");
+
+            var ruleAfterRemove = Assert.Single(vm.Document.Rules);
+            var cond = Assert.Single(ruleAfterRemove.FindConditions("BaseType"));
+            Assert.Equal(CompareOp.NotEqual, cond.Op);
+            Assert.Equal(new[] { "Mirror" }, cond.Values);
+
+            vm.UndoCommand.Execute(null);
+            Assert.Equal(new[] { CompareOp.Equal, CompareOp.NotEqual },
+                vm.Document.Rules.Single().FindConditions("BaseType").Select(c => c.Op).ToArray());
+        }
+
+        [Fact]
+        public void 添加传奇遇到非纯Unique稀有度自动复制外观新建启用独立规则并可一次撤销()
+        {
+            var source =
+                "# 混洗底材\n" +
+                "Show\n" +
+                "    Rarity Normal Magic\n" +
+                "    ItemLevel >= 80\n" +
+                "    SetBorderColor 12 34 56 255\n" +
+                "    SetBackgroundColor 10 20 30 240\n" +
+                "    SetFontSize 40\n" +
+                "    PlayEffect Red Temp\n";
+            var vm = new MainViewModel(source);
+            var baseline = FilterWriter.Write(vm.Document);
+            var original = vm.Document.Rules.Single();
+            var picks = vm.Database.Uniques.Where(u => u.NameEn is "Headhunter" or "Waistgate").ToList();
+            Assert.Equal(2, picks.Count);
+
+            vm.AddUniquesToSelected(picks);
+
+            Assert.Equal(2, vm.Document.Rules.Count());
+            Assert.Same(original, original);
+            Assert.Equal(new[] { "Normal", "Magic" }, original.FindCondition("Rarity")!.Values);
+            Assert.Null(original.FindCondition("BaseType"));
+            Assert.Equal("80", original.FindCondition("ItemLevel")!.FirstValue);
+
+            var created = vm.Document.Rules.Last();
+            Assert.True(created.IsShow);
+            Assert.False(created.IsDisabled);
+            Assert.Equal(new[] { "Unique" }, created.FindCondition("Rarity")!.Values);
+            Assert.Equal(CompareOp.Equal, created.FindCondition("BaseType")!.Op);
+            Assert.Contains("Heavy Belt", created.FindCondition("BaseType")!.Values);
+            Assert.Equal(new[] { "12", "34", "56", "255" }, created.GetAction("SetBorderColor")!.Args);
+            Assert.Equal(new[] { "10", "20", "30", "240" }, created.GetAction("SetBackgroundColor")!.Args);
+            Assert.Equal(new[] { "40" }, created.GetAction("SetFontSize")!.Args);
+            Assert.Equal(new[] { "Red", "Temp" }, created.GetAction("PlayEffect")!.Args);
+            Assert.Same(created, vm.SelectedRule!.Model);
+
+            var written = FilterWriter.Write(vm.Document);
+            Assert.Contains("# 混洗底材 - 传奇", written);
+            Assert.Contains("Rarity Normal Magic", written);
+
+            vm.UndoCommand.Execute(null);
+            Assert.Equal(baseline, FilterWriter.Write(vm.Document));
+        }
+
+        [Fact]
+        public void 添加传奇在无稀有度或纯Unique稀有度时原地更新且不重复生成Rarity行()
+        {
+            var vm = new MainViewModel("Show\n    BaseType == \"Heavy Belt\"\n");
+            var headhunter = vm.Database.Uniques.First(u => u.NameEn == "Headhunter");
+            vm.AddUniquesToSelected(new[] { headhunter });
+            Assert.Single(vm.Document.Rules);
+            Assert.Single(vm.Document.Rules.Single().FindConditions("Rarity"));
+            Assert.Equal("Unique", vm.Document.Rules.Single().FindCondition("Rarity")!.FirstValue);
+
+            var differentBaseUnique = vm.Database.Uniques.First(u => !u.BaseEn.Equals("Heavy Belt", StringComparison.OrdinalIgnoreCase));
+            vm.AddUniquesToSelected(new[] { differentBaseUnique });
+            Assert.Single(vm.Document.Rules);
+            Assert.Single(vm.Document.Rules.Single().FindConditions("Rarity"));
+            Assert.Equal(2, vm.Document.Rules.Single().FindCondition("BaseType")!.Values.Count);
+        }
+
+        [Fact]
+        public void 无空格算符与官方词缀数量写法在修改写回后保持语义且幂等()
+        {
+            const string text =
+                "Show\n" +
+                "    ItemLevel>=65\n" +
+                "    BaseType==\"Divine Orb\"\n" +
+                "    HasExplicitMod >=2 \"of Haast\" \"of Tzteosh\"\n" +
+                "    HasExplicitMod 3 \"of Chaos\"\n" +
+                "    Sockets >= 5GGG\n" +
+                "    Sockets \"R-G-B\"\n" +
+                "    CustomAlertSound \"sounds/!=tag.mp3\"\n";
+
+            var doc = FilterParser.Parse(text, null);
+            var rule = doc.Rules.Single();
+
+            Assert.Equal(CompareOp.GreaterOrEqual, rule.FindCondition("ItemLevel")!.Op);
+            Assert.Equal(new[] { "65" }, rule.FindCondition("ItemLevel")!.Values);
+            Assert.Equal(CompareOp.Equal, rule.FindCondition("BaseType")!.Op);
+
+            var modConds = rule.FindConditions("HasExplicitMod").ToList();
+            Assert.Equal(2, modConds.Count);
+            Assert.Equal(CompareOp.GreaterOrEqual, modConds[0].Op);
+            Assert.Equal(new[] { "2", "of Haast", "of Tzteosh" }, modConds[0].Values);
+            Assert.Equal(new[] { "3", "of Chaos" }, modConds[1].Values);
+
+            Assert.Equal("sounds/!=tag.mp3", rule.GetAction("CustomAlertSound")!.ArgAt(0));
+
+            rule.MarkModified();
+            var written = FilterWriter.Write(doc);
+            Assert.Contains("ItemLevel >= 65", written);
+            Assert.Contains("BaseType == \"Divine Orb\"", written);
+            Assert.Contains("HasExplicitMod >= 2 \"of Haast\" \"of Tzteosh\"", written);
+            Assert.DoesNotContain("\"2\"", written);
+            Assert.Contains("HasExplicitMod 3 \"of Chaos\"", written);
+            Assert.Contains("Sockets >= 5GGG", written);
+            Assert.DoesNotContain("\"5GGG\"", written);
+            Assert.Contains("Sockets \"R-G-B\"", written);
+
+            var reparsed = FilterParser.Parse(written, null);
+            var r2 = reparsed.Rules.Single();
+            Assert.Equal(CompareOp.GreaterOrEqual, r2.FindConditions("HasExplicitMod").First().Op);
+            Assert.Equal(new[] { "2", "of Haast", "of Tzteosh" }, r2.FindConditions("HasExplicitMod").First().Values);
+
+            r2.MarkModified();
+            Assert.Equal(written, FilterWriter.Write(reparsed));
+
+            var db = NewDatabase();
+            var issues = ValidationService.Validate(doc, db, null);
+            Assert.DoesNotContain(issues, i => i.Message.Contains("Sockets") || i.Message.Contains("未识别"));
+        }
+
+        [Fact]
+        public void 官方禁用值None与负一图标与Raindrop与新增音效动作通过校验且真实错误仍被拦截()
+        {
+            var db = NewDatabase();
+            const string validText =
+                "Show\n" +
+                "    BaseType == \"Divine Orb\"\n" +
+                "    PlayEffect None\n" +
+                "    MinimapIcon -1\n" +
+                "    PlayAlertSound None\n" +
+                "    PlayAlertSoundPositional None\n" +
+                "    CustomAlertSound \"None\"\n" +
+                "    CustomAlertSoundOptional \"None\"\n" +
+                "    DisableDropSoundIfAlertSound\n" +
+                "    EnableDropSoundIfAlertSound\n" +
+                "    EnableDropSound\n\n" +
+                "Show\n" +
+                "    BaseType == \"Chaos Orb\"\n" +
+                "    MinimapIcon 2 Cyan Raindrop\n" +
+                "    PlayAlertSoundPositional 16 50\n";
+
+            var validDoc = FilterParser.Parse(validText, null);
+            Assert.Empty(ValidationService.Validate(validDoc, db, null));
+
+            const string invalidText =
+                "Show\n" +
+                "    BaseType == \"Divine Orb\"\n" +
+                "    PlayEffect BadColor\n" +
+                "    MinimapIcon 9 Red Circle\n" +
+                "    PlayAlertSound 0\n" +
+                "    PlayAlertSoundPositional 99\n" +
+                "    MinimapIcon 1 Red UnknownShape\n";
+            var invalidIssues = ValidationService.Validate(FilterParser.Parse(invalidText, null), db, null);
+            var detail = string.Join("\n", invalidIssues.Select(i => $"{i.Severity}: {i.Message}"));
+            Assert.True(invalidIssues.Count(i => i.Severity == IssueSeverity.Error) >= 1, detail);
+            Assert.True(invalidIssues.Count(i => i.Severity == IssueSeverity.Warning) >= 4, detail);
+
+            RuleViewModelTests.RunSta(() =>
+            {
+                var iconRule = validDoc.Rules.ElementAt(1);
+                var iconVm = new RuleViewModel(iconRule, db, true);
+                Assert.Equal("Raindrop", iconVm.MinimapShapeValue);
+                Assert.Contains(iconVm.IconShapeChoices, c => c.Value == "Raindrop");
+                Assert.Contains("Raindrop", FilterCatalog.IconShapes);
+                Assert.Equal("雨滴", FilterCatalog.ShapeToChinese("Raindrop"));
+
+                var converter = new Poe2FilterEditor.Infrastructure.MinimapShapeConverter();
+                var circleGeo = (System.Windows.Media.Geometry)converter.Convert("Circle", typeof(object), null!, System.Globalization.CultureInfo.InvariantCulture);
+                var rainGeo = (System.Windows.Media.Geometry)converter.Convert("Raindrop", typeof(object), null!, System.Globalization.CultureInfo.InvariantCulture);
+                Assert.NotEqual(circleGeo.ToString(), rainGeo.ToString());
+
+                iconVm.MinimapSize = "-1";
+                Assert.Equal(new[] { "-1" }, iconRule.GetAction("MinimapIcon")!.Args);
+                Assert.False(iconVm.HasMinimap);
+                Assert.False(iconVm.CanEditMinimap);
+            });
+        }
+
+        [Fact]
+        public void 外观视图模型对None光柱正确处理并移除全部音效包含位置音效()
+        {
+            RuleViewModelTests.RunSta(() =>
+            {
+                var db = NewDatabase();
+                var rule = FilterParser.Parse(
+                    "Show\n    BaseType == \"Divine Orb\"\n    PlayEffect Red Temp\n    PlayAlertSound 3 100\n    PlayAlertSoundPositional 6 80\n", null).Rules.Single();
+                var vm = new RuleViewModel(rule, db, true);
+                Assert.True(vm.HasEffect);
+                Assert.True(vm.HasSound);
+                Assert.True(vm.HasPositionalSound);
+
+                vm.EffectColor = "None";
+                Assert.Equal(new[] { "None" }, rule.GetAction("PlayEffect")!.Args);
+                Assert.False(vm.HasEffect);
+                Assert.Equal("None", vm.EffectColor);
+                Assert.Contains(vm.EffectColorChoices, c => c.Value == "None");
+
+                vm.EffectTemp = true;
+                Assert.Equal(new[] { "None" }, rule.GetAction("PlayEffect")!.Args);
+
+                vm.RemoveAllSounds();
+                Assert.False(vm.HasSound);
+                Assert.False(vm.HasPositionalSound);
+                Assert.Null(rule.GetAction("PlayAlertSound"));
+                Assert.Null(rule.GetAction("PlayAlertSoundPositional"));
+            });
+        }
+
+        [Fact]
+        public void 分号分隔的多音效列表按单个文件逐一校验扩展名与存在性()
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "poe2-multisnd-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                var p1 = Path.Combine(dir, "one.mp3");
+                var p2 = Path.Combine(dir, "two.wav");
+                File.WriteAllBytes(p1, new byte[] { 1 });
+                File.WriteAllBytes(p2, new byte[] { 2 });
+                var f1 = p1.Replace('\\', '/');
+                var f2 = p2.Replace('\\', '/');
+
+                var okText = $"Show\n    BaseType == \"Divine Orb\"\n    CustomAlertSound \"{f1}; {f2}\" 120\n";
+                var db = NewDatabase();
+                Assert.Empty(ValidationService.Validate(FilterParser.Parse(okText, null), db, null));
+
+                var missingText = $"Show\n    BaseType == \"Divine Orb\"\n    CustomAlertSound \"{f1};sounds/definitely_missing_xyz.mp3\"\n";
+                var issues = ValidationService.Validate(FilterParser.Parse(missingText, null), db, null);
+                Assert.Single(issues, i => i.Severity == IssueSeverity.Info && i.Message.Contains("definitely_missing_xyz.mp3"));
+                Assert.DoesNotContain(issues, i => i.Severity == IssueSeverity.Warning && i.Message.Contains("格式"));
+            }
+            finally
+            {
+                try { Directory.Delete(dir, recursive: true); } catch { }
+            }
+        }
+
+        [Fact]
+        public void 两个内置样例全规则强制重新生成后条件动作逐项等价且二次写回幂等()
+        {
+            foreach (var sample in new[] { "xx-0.4.filter", "xx-1.0.filter" })
+            {
+                var path = Path.Combine(AppContext.BaseDirectory, sample);
+                Assert.True(File.Exists(path), $"缺少样例 {path}");
+                var original = FilterParser.Parse(File.ReadAllText(path), null);
+
+                var expectedConditions = original.Rules
+                    .Select(r => string.Join("\u001e", r.Conditions.Select(c => $"{c.Keyword}|{c.Op}|{string.Join("\u001f", c.Values)}"))).ToList();
+                var expectedActions = original.Rules
+                    .Select(r => string.Join("\u001e", r.Actions.Select(a => $"{a.Keyword}|{string.Join("\u001f", a.Args)}"))).ToList();
+
+                foreach (var rule in original.Rules) rule.MarkModified();
+                var written1 = FilterWriter.Write(original);
+                var reparsed = FilterParser.Parse(written1, null);
+
+                Assert.Equal(expectedConditions.Count, reparsed.Rules.Count());
+                Assert.Equal(expectedConditions, reparsed.Rules.Select(r =>
+                    string.Join("\u001e", r.Conditions.Select(c => $"{c.Keyword}|{c.Op}|{string.Join("\u001f", c.Values)}"))).ToList());
+                Assert.Equal(expectedActions, reparsed.Rules.Select(r =>
+                    string.Join("\u001e", r.Actions.Select(a => $"{a.Keyword}|{string.Join("\u001f", a.Args)}"))).ToList());
+
+                foreach (var rule in reparsed.Rules) rule.MarkModified();
+                var written2 = FilterWriter.Write(reparsed);
+                Assert.Equal(written1, written2);
+            }
+        }
+
+        [Fact]
+        public void 本地存在真实NeverSink时全量强制重新生成零条件丢失且多值稀有度保留()
+        {
+            DirectoryInfo? dir = new DirectoryInfo(AppContext.BaseDirectory);
+            string? neverSinkPath = null;
+            while (dir != null)
+            {
+                var candidate = Path.Combine(dir.FullName, "Poe2FilterEditor", "NeverSink's filter 2 - 4-VERY-STRICT.filter");
+                if (File.Exists(candidate))
+                {
+                    neverSinkPath = candidate;
+                    break;
+                }
+
+                dir = dir.Parent;
+            }
+
+            if (neverSinkPath == null)
+            {
+                return; // CI 环境不分发第三方 NeverSink 文件，本用例在本地有参考文件时执行全量压力验证。
+            }
+
+            var text = File.ReadAllText(neverSinkPath);
+            var doc = FilterParser.Parse(text, neverSinkPath);
+            var ruleCount = doc.Rules.Count();
+            Assert.True(ruleCount > 400, $"真实 NeverSink 规则数异常：{ruleCount}");
+
+            var snapshot = doc.Rules.Select(r => new
+            {
+                r.IsShow,
+                r.IsDisabled,
+                Conditions = r.Conditions.Select(c => $"{c.Keyword}|{c.Op}|{string.Join("\u001f", c.Values)}").ToList(),
+                Actions = r.Actions.Select(a => $"{a.Keyword}|{string.Join("\u001f", a.Args)}").ToList()
+            }).ToList();
+
+            foreach (var rule in doc.Rules) rule.MarkModified();
+            var written = FilterWriter.Write(doc);
+            var reparsed = FilterParser.Parse(written, null);
+
+            Assert.Equal(ruleCount, reparsed.Rules.Count());
+            for (var i = 0; i < snapshot.Count; i++)
+            {
+                var actual = reparsed.Rules.ElementAt(i);
+                Assert.Equal(snapshot[i].IsShow, actual.IsShow);
+                Assert.Equal(snapshot[i].IsDisabled, actual.IsDisabled);
+                Assert.True(snapshot[i].Conditions.SequenceEqual(actual.Conditions.Select(c => $"{c.Keyword}|{c.Op}|{string.Join("\u001f", c.Values)}")),
+                    $"第 {i + 1} 条规则条件在强制重生成后发生变化");
+                Assert.True(snapshot[i].Actions.SequenceEqual(actual.Actions.Select(a => $"{a.Keyword}|{string.Join("\u001f", a.Args)}")),
+                    $"第 {i + 1} 条规则动作在强制重生成后发生变化");
+            }
         }
 
         private static void DeleteIfExists(string path)

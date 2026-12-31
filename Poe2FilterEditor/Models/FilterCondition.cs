@@ -73,6 +73,13 @@ namespace Poe2FilterEditor.Models
 
         public string OpSymbol => OpSymbols[Op];
 
+        /// <summary>界面下拉框使用的比较符值：隐式用 "Implicit"，其余用符号本身。</summary>
+        public static string ToOperatorValue(CompareOp op) =>
+            op == CompareOp.Implicit ? "Implicit" : OpSymbols[op];
+
+        public static CompareOp FromOperatorValue(string? value) =>
+            string.IsNullOrEmpty(value) || value == "Implicit" ? CompareOp.Implicit : ParseOp(value);
+
         public FilterCondition Clone() => new(Keyword, Op)
         {
             Values = new List<string>(Values),

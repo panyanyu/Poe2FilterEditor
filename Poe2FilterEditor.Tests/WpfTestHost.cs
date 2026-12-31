@@ -5,6 +5,10 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
 
+// 测试项目共享 STA Dispatcher、Application.Current.Windows 与静态 UserPromptService.Handler，
+// 禁用 xUnit 测试级并行可防止消息泵重入与并行清理互相关闭窗口（测试总时长仍在几十秒内）。
+[assembly: CollectionBehavior(DisableTestParallelization = true)]
+
 namespace Poe2FilterEditor.Tests
 {
     /// <summary>共享单例 STA + Dispatcher 消息泵，所有真实窗口测试都在同一线程运行，避免跨线程资源访问。</summary>

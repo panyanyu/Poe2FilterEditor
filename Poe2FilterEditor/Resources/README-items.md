@@ -21,7 +21,8 @@
 > `Crimson Copper / Crimson Leather / Crimson Silver` 更名为 `Sanguar Resin / Sanguar Thread / Sanguar Oil`（血兽树脂 / 血兽丝线 / 血兽油脂）；
 > 符文、灵核、雕像等统一归入 `Augment → 增幅器`，`Divine Orb` 等通货归入 `Stackable Currency → 可堆叠通货`，
 > `Currency → 通货` 只保留 `Mystery Leaguestone`、`Coalesced Essence` 两条特殊通货。
-> 官方列为 Removed 的 91 个基底在 poe2db 1.0 基础数据中仍然存在（其中 3 个仍是传奇基底），映射表保留它们以便翻译旧 / 标准过滤器，编写新过滤器时请勿再选用。
+> 官方 Full Release 公告 Removed Items 共 **92 个**名称，其中 **91 个**在 poe2db 1.0 基底表中（另外 1 个 `Brutus' Brain` 不在基底表中）。这 91 个条目在 `items.json` 中带 `"removed": true` 标记并保留用于翻译旧过滤器（其中 `Marching Mace`、`Plated Vestments`、`Studded Boots` 3 个仍是特定传奇的基底）。**物品选择器默认隐藏这些已移除基底**，可勾选「显示已移除 / 旧版基底」查看（排在末尾并显示灰色「已移除」徽标）；旧过滤器里已有的标签与文件原值不会被改动，校验给出核对提示。
+> 官方公告的 54 个 Renamed Items 已作为旧名 → 新名映射收录在 `FilterCatalog.RenamedBaseTypes`；校验命中旧名时给出「替换 / 一键替换全部旧名」快速修复，写回保持英文新内部名并保留比较符与注释。
 > 若过滤器里写了不存在的名字，编辑器会用琥珀色 `?` 标出，但不会改动你的原值。
 
 ## 文件格式
@@ -35,7 +36,7 @@
   ],
   "items": [
     { "en": "Divine Orb", "cn": "神圣石", "class": "Stackable Currency" },
-    { "en": "Heavy Belt", "cn": "重革腰带", "class": "Belts" }
+    { "en": "Marching Mace", "cn": "行军之锤", "class": "One Hand Maces", "removed": true }
   ],
   "uniques": [
     { "en": "Headhunter", "cn": "猎首", "base": "Heavy Belt", "baseCn": "重革腰带" }
@@ -52,6 +53,7 @@
 | `items[].en` | 是 | 物品英文内部名（BaseType） |
 | `items[].cn` | 否 | 国服中文名，缺省时显示英文 |
 | `items[].class` | 否 | 所属 Class 英文名，用于筛选与一致性校验 |
+| `items[].removed` | 否 | 可选布尔值：官方 Removed Items 清单中的旧基底标记（默认 false；用户补录/导入未带该字段时会保留内置已有的 `removed` 标记） |
 | `uniques[].en` | 是 | 传奇英文名（仅用于展示与搜索，不写入过滤器） |
 | `uniques[].cn` | 否 | 传奇国服中文名 |
 | `uniques[].base` | 是 | 该传奇的基底英文名（BaseType），必须能在 `items` 中找到 |
@@ -65,7 +67,7 @@
 - **补录单个名字**：在「添加物品」窗口底部填写英文内部名、中文名与类别，点「补录」。
 - **批量导入**：设置 → 导入映射 JSON，选择同格式文件；物品、自定义类别（含中文名）和 `uniques` 传奇会一起合并进用户覆盖文件。导入采用「先原子写用户文件、成功后更新内存」的事务顺序，写盘失败不会污染内存，导入的传奇与无物品自定义类别重启后也不会丢。导入内容不会覆盖内置库的版本号摘要。
 - **纠正译名**：只要导入/补录一条同 `en` 的条目即可覆盖内置译名。
-- **随赛季更新**：`tools/refresh-item-names.ps1` 会按类别页重新抓取 poe2db 的 cn/us 页面并生成同格式的 `items.json`（页面缓存在 `%TEMP%\poe2db-cache-1.0`，默认 24 小时内复用，加 `-Refresh` 或 `-CacheMaxAgeHours 0` 强制重抓；`-DataVersion` 可指定输出版本字符串）。脚本会自动合并 `tools/item-supplements.json` 中的补充类别与补充基底，避免分类页抓不到的传承宝石/钥匙/低频类别在重抓后丢失；若官方过滤器信息出现新类别，也可同步维护脚本里的 `$pageSpecs` / `$classCn` 或该补充文件。也可以用设置里的「导入映射 JSON」只更新部分条目。
+- **随赛季更新**：`tools/refresh-item-names.ps1` 会按类别页重新抓取 poe2db 的 cn/us 页面并生成同格式的 `items.json`（页面缓存在 `%TEMP%\poe2db-cache-1.0`，默认 24 小时内复用，加 `-Refresh` 或 `-CacheMaxAgeHours 0` 强制重抓；`-DataVersion` 可指定输出版本字符串）。脚本会自动合并 `tools/item-supplements.json` 中的补充类别、补充基底与 `removed` 名单（官方 Removed 基底在重抓输出中自动重新加上 `"removed": true`），避免分类页抓不到的传承宝石/钥匙/低频类别与旧基底标记在重抓后丢失；若官方过滤器信息出现新类别或新的 Removed/改名清单，也可同步维护脚本里的 `$pageSpecs` / `$classCn`、该补充文件或 `FilterCatalog.RenamedBaseTypes`。也可以用设置里的「导入映射 JSON」只更新部分条目。
 
 ## 注意
 

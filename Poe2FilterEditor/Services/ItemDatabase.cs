@@ -201,7 +201,8 @@ namespace Poe2FilterEditor.Services
                 En = e.NameEn,
                 Cn = e.NameCn,
                 Class = e.ClassEn,
-                Unique = e.IsUnique
+                Unique = e.IsUnique,
+                Removed = e.IsRemoved
             }).ToList();
 
             foreach (var item in incoming ?? Enumerable.Empty<ItemDto>())
@@ -212,7 +213,7 @@ namespace Poe2FilterEditor.Services
                 }
 
                 var index = result.FindIndex(r => r.En.Equals(item.En.Trim(), StringComparison.OrdinalIgnoreCase));
-                var copy = new ItemDto { En = item.En.Trim(), Cn = item.Cn, Class = item.Class, Unique = item.Unique };
+                var copy = new ItemDto { En = item.En.Trim(), Cn = item.Cn, Class = item.Class, Unique = item.Unique, Removed = item.Removed };
                 if (index >= 0)
                 {
                     result[index] = copy;
@@ -355,7 +356,9 @@ namespace Poe2FilterEditor.Services
                     UpsertClass(new ClassEntry(classEn, classEn));
                 }
 
-                var entry = new ItemEntry(nameEn, item.Cn ?? nameEn, classEn, ChineseClassName(classEn), item.Unique);
+                // 用户表未显式写 removed 时保留内置表已有的官方移除标记，导入旧格式用户 JSON 不会洗掉该元数据。
+                var isRemoved = item.Removed || (markAsUser && Lookup(nameEn).IsRemoved);
+                var entry = new ItemEntry(nameEn, item.Cn ?? nameEn, classEn, ChineseClassName(classEn), item.Unique, false, isRemoved);
                 Register(entry, markAsUser);
             }
 
@@ -556,9 +559,14 @@ namespace Poe2FilterEditor.Services
         public IReadOnlyList<ItemEntry> LookupChinese(string nameCn) =>
             _byChineseName.TryGetValue(nameCn, out var list) ? list.ToList() : Array.Empty<ItemEntry>();
 
-        public IEnumerable<ItemEntry> Search(string? query, string? classEn = null)
+        public IEnumerable<ItemEntry> Search(string? query, string? classEn = null, bool includeRemoved = true)
         {
             IEnumerable<ItemEntry> source = _byEnglishName.Values;
+
+            if (!includeRemoved)
+            {
+                source = source.Where(e => !e.IsRemoved);
+            }
 
             if (!string.IsNullOrWhiteSpace(classEn))
             {
@@ -572,7 +580,8 @@ namespace Poe2FilterEditor.Services
             }
 
             return source
-                .OrderByDescending(e => e.IsUnique)
+                .OrderBy(e => e.IsRemoved)
+                .ThenByDescending(e => e.IsUnique)
                 .ThenBy(e => e.NameCn, StringComparer.CurrentCulture);
         }
 
@@ -587,7 +596,7 @@ namespace Poe2FilterEditor.Services
             nameEn = nameEn.Trim();
             classEn = classEn?.Trim() ?? string.Empty;
             var effectiveCn = string.IsNullOrWhiteSpace(nameCn) ? nameEn : nameCn.Trim();
-            var entry = new ItemEntry(nameEn, effectiveCn, classEn, ChineseClassName(classEn), false);
+            var entry = new ItemEntry(nameEn, effectiveCn, classEn, ChineseClassName(classEn), false, false, Lookup(nameEn).IsRemoved);
 
             if (!string.IsNullOrWhiteSpace(UserFilePath))
             {
@@ -709,6 +718,9 @@ namespace Poe2FilterEditor.Services
 
             [JsonPropertyName("unique")]
             public bool Unique { get; set; }
+
+            [JsonPropertyName("removed")]
+            public bool Removed { get; set; }
         }
     }
 }

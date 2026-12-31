@@ -23,6 +23,9 @@ namespace Poe2FilterEditor.Models
         /// <summary>导出到游戏时的目标目录（留空则自动探测 Documents 下的 POE2 目录）。</summary>
         public string? GameFilterDirectory { get; set; }
 
+        /// <summary>「一键同步到游戏目录」记住的游戏内 .filter 目标完整路径（不随工作副本路径改变）。</summary>
+        public string? GameExportTargetPath { get; set; }
+
         /// <summary>旧版左栏折叠分组行号（仅用于一次性迁移到 CollapsedSectionKeys）。</summary>
         public List<int> CollapsedSectionLines { get; set; } = new();
 

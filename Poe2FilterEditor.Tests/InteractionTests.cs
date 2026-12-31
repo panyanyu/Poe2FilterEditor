@@ -269,5 +269,126 @@ namespace Poe2FilterEditor.Tests
                 }
             }
         }
+
+        [Fact]
+        public void 真实窗口稀有度多选勾选与物品分组移除按钮只改目标组()
+        {
+            WpfTestHost.Invoke(() =>
+            {
+                Window? window = null;
+                try
+                {
+                    var vm = new MainViewModel("Show\n    Rarity Normal Magic\n    BaseType == \"Divine Orb\"\n    BaseType != \"Mirror\"\n");
+                    window = new MainWindow(vm) { Width = 1280, Height = 800 };
+                    window.Show();
+                    ((TabControl)window.FindName("EditTabs")).SelectedIndex = 0;
+                    window.UpdateLayout();
+                    WpfTestHost.Pump(TimeSpan.FromMilliseconds(50));
+
+                    var rarityBoxes = Descendants(window).OfType<CheckBox>()
+                        .Where(c => c.DataContext is RarityToggleViewModel).ToList();
+                    Assert.Equal(4, rarityBoxes.Count);
+                    Assert.True(rarityBoxes.Single(c => ((RarityToggleViewModel)c.DataContext!).Value == "Normal").IsChecked);
+                    Assert.True(rarityBoxes.Single(c => ((RarityToggleViewModel)c.DataContext!).Value == "Magic").IsChecked);
+
+                    var rarityOpCombo = Descendants(window).OfType<ComboBox>()
+                        .First(c => c.DataContext is RarityGroupViewModel);
+                    Assert.Equal("Implicit", rarityOpCombo.SelectedValue);
+
+                    rarityBoxes.Single(c => ((RarityToggleViewModel)c.DataContext!).Value == "Rare").IsChecked = true;
+                    WpfTestHost.Pump(TimeSpan.FromMilliseconds(50));
+                    Assert.Equal(new[] { "Normal", "Magic", "Rare" },
+                        vm.Document.Rules.Single().FindCondition("Rarity")!.Values);
+
+                    var baseGroups = Descendants(window).OfType<ComboBox>()
+                        .Where(c => c.DataContext is ConditionChipGroupViewModel g && g.Keyword == "BaseType")
+                        .Select(c => (ConditionChipGroupViewModel)c.DataContext!)
+                        .ToList();
+                    Assert.Equal(2, vm.SelectedRule!.BaseTypeGroups.Count);
+                    Assert.Contains(baseGroups, g => g.Op == CompareOp.Equal);
+                    Assert.Contains(baseGroups, g => g.Op == CompareOp.NotEqual);
+
+                    // 点击 == 组中 Divine Orb 标签的 ✕ 按钮（真实 Click 路由到 OnRemoveItemChip）。
+                    var removeDivineButton = Descendants(window).OfType<Button>()
+                        .Single(b => b.Tag is ItemChipViewModel chip && chip.NameEn == "Divine Orb");
+                    removeDivineButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    WpfTestHost.Pump(TimeSpan.FromMilliseconds(50));
+
+                    var written = FilterWriter.Write(vm.Document);
+                    Assert.DoesNotContain("BaseType == \"Divine Orb\"", written);
+                    Assert.Contains("BaseType != \"Mirror\"", written);
+
+                    // 再把剩下的 != 组通过界面下拉改为默认包含，绑定写回保留 Mirror 值与 != 组的独立性。
+                    var neCombo = Descendants(window).OfType<ComboBox>()
+                        .First(c => c.DataContext is ConditionChipGroupViewModel g && g.Keyword == "BaseType" && g.Op == CompareOp.NotEqual);
+                    Assert.Equal("!=", neCombo.SelectedValue);
+                    neCombo.SelectedValue = "Implicit";
+                    neCombo.GetBindingExpression(ComboBox.SelectedValueProperty)?.UpdateSource();
+                    WpfTestHost.Pump(TimeSpan.FromMilliseconds(50));
+
+                    var onlyBase = Assert.Single(vm.Document.Rules.Single().FindConditions("BaseType"));
+                    Assert.Equal(CompareOp.Implicit, onlyBase.Op);
+                    Assert.Equal(new[] { "Mirror" }, onlyBase.Values);
+                    Assert.Contains("BaseType \"Mirror\"", FilterWriter.Write(vm.Document));
+                }
+                finally
+                {
+                    CloseWindowQuietly(window);
+                    foreach (var w in Application.Current?.Windows.OfType<Window>().ToList() ?? new System.Collections.Generic.List<Window>())
+                    {
+                        CloseWindowQuietly(w);
+                    }
+                }
+            });
+        }
+
+        [Fact]
+        public void 真实窗口全规则重生成后预览保存与样例保持同步()
+        {
+            WpfTestHost.Invoke(() =>
+            {
+                Window? window = null;
+                var path = Path.Combine(Path.GetTempPath(), "poe2-ui-regen-" + Guid.NewGuid().ToString("N") + ".filter");
+                try
+                {
+                    var vm = new MainViewModel("Show\n    Rarity Normal Magic Rare\n    BaseType == \"Divine Orb\"\n    Sockets >= 5GGG\n");
+                    window = new MainWindow(vm) { Width = 1280, Height = 800 };
+                    window.Show();
+                    window.UpdateLayout();
+
+                    var rule = vm.Document.Rules.Single();
+                    rule.MarkModified();
+                    vm.RebuildPreview();
+                    // 重新生成文本与原文完全一致时不应误报脏标记。
+                    Assert.False(vm.IsDirty);
+
+                    rule.SetConditionValue("ItemLevel", "50");
+                    vm.RebuildPreview();
+                    window.UpdateLayout();
+                    Assert.True(vm.IsDirty);
+                    Assert.Contains("Rarity Normal Magic Rare", vm.PreviewText);
+                    Assert.Contains("Sockets >= 5GGG", vm.PreviewText);
+                    Assert.Contains("ItemLevel 50", vm.PreviewText);
+
+                    Assert.True(vm.SaveToPath(path));
+                    Assert.False(vm.IsDirty);
+                    var saved = File.ReadAllText(path);
+                    Assert.Contains("Rarity Normal Magic Rare", saved);
+                    Assert.Contains("Sockets >= 5GGG", saved);
+                    window.Close();
+                }
+                finally
+                {
+                    CloseWindowQuietly(window);
+                    foreach (var w in Application.Current?.Windows.OfType<Window>().ToList() ?? new System.Collections.Generic.List<Window>())
+                    {
+                        CloseWindowQuietly(w);
+                    }
+
+                    if (File.Exists(path)) File.Delete(path);
+                    if (File.Exists(path + ".bak")) File.Delete(path + ".bak");
+                }
+            });
+        }
     }
 }

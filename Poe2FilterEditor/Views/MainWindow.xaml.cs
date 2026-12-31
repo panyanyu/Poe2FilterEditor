@@ -22,6 +22,7 @@ namespace Poe2FilterEditor.Views
         private MediaPlayer? _mediaPlayer;
         private double _lastPreviewWidth = 440;
         private bool _committingEdits;
+        private bool _syncingListSelection;
         private FilterRule? _lastScrolledPreviewModel;
 
         public MainWindow() : this(null)
@@ -37,6 +38,9 @@ namespace Poe2FilterEditor.Views
             _vm = viewModel ?? new MainViewModel();
             DataContext = _vm;
             _vm.CommitPendingEdits = CommitPendingControlEdits;
+            _vm.GetMultiSelectedRules = () => RuleList.SelectedItems.OfType<RuleViewModel>().Select(v => v.Model).ToList();
+            _vm.ShowMergeDialog = OpenMergeDialog;
+            _vm.ExternalSaveDecisionProvider = message => ExternalConflictWindow.Prompt(this, message);
             _vm.PropertyChanged += OnViewModelPropertyChanged;
 
             Loaded += OnLoaded;
@@ -48,8 +52,67 @@ namespace Poe2FilterEditor.Views
                 _mediaPlayer = null;
                 _vm.PropertyChanged -= OnViewModelPropertyChanged;
                 _vm.CommitPendingEdits = null;
+                _vm.GetMultiSelectedRules = null;
+                _vm.ShowMergeDialog = null;
+                _vm.ExternalSaveDecisionProvider = null;
                 _vm.StopTimers(flushSettings: false);
             };
+        }
+
+        private void OpenMergeDialog()
+        {
+            CommitPendingControlEdits();
+            var window = new MergeUpstreamWindow(_vm, null, isDialog: true) { Owner = this };
+            window.ShowDialog();
+        }
+
+        /// <summary>拖拽 .filter 文件到窗口打开：先走未保存确认（保存/放弃/取消），确认后按真实文件打开并记忆路径。</summary>
+        public bool OpenDroppedFilterFile(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)
+                || !path.EndsWith(".filter", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            CommitPendingControlEdits();
+            _vm.PrepareForDocumentAction();
+            if (!_vm.ConfirmDiscardChanges())
+            {
+                _vm.StatusMessage = "已取消拖拽打开（保留当前未保存内容）";
+                return false;
+            }
+
+            _vm.OpenFileFromPath(path, remember: true);
+            return true;
+        }
+
+        private void OnWindowDragOver(object sender, DragEventArgs e)
+        {
+            e.Effects = TryGetFirstFilterFile(e.Data, out _) ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        private void OnWindowDrop(object sender, DragEventArgs e)
+        {
+            if (TryGetFirstFilterFile(e.Data, out var filePath))
+            {
+                OpenDroppedFilterFile(filePath!);
+            }
+
+            e.Handled = true;
+        }
+
+        private static bool TryGetFirstFilterFile(IDataObject data, out string? filePath)
+        {
+            filePath = null;
+            if (!data.GetDataPresent(DataFormats.FileDrop) || data.GetData(DataFormats.FileDrop) is not string[] files)
+            {
+                return false;
+            }
+
+            filePath = files.FirstOrDefault(f => f.EndsWith(".filter", StringComparison.OrdinalIgnoreCase));
+            return filePath != null;
         }
 
         /// <summary>强制提交主窗口中所有 TextBox 的待更新绑定（包括 Delay 与 LostFocus 模式），供 Ctrl+S/撤销/关窗前调用。</summary>
@@ -154,7 +217,7 @@ namespace Poe2FilterEditor.Views
             }
 
             _vm.FlushSettings();
-            SettingsService.Save(_vm.Settings);
+            _vm.SaveWindowSettingsNow();
         }
 
         private void ApplyPreviewVisibility()
@@ -177,7 +240,7 @@ namespace Poe2FilterEditor.Views
             }
 
             _vm.Settings.PreviewCollapsed = !_vm.Settings.PreviewCollapsed;
-            SettingsService.Save(_vm.Settings);
+            _vm.SaveWindowSettingsNow();
             ApplyPreviewVisibility();
         }
 
@@ -360,25 +423,52 @@ namespace Poe2FilterEditor.Views
             }
 
             var item = FindAncestor<ListBoxItem>(source, RuleList);
-            if (item?.DataContext is RuleViewModel)
+            if (item?.DataContext is RuleViewModel ruleVm)
             {
-                RuleList.SelectedItem = item;
+                // 右键点在已多选集合中的规则上时保留多选；点在未选中的规则上则只选这一条。
+                if (!RuleList.SelectedItems.Contains(ruleVm))
+                {
+                    RuleList.SelectedItems.Clear();
+                    RuleList.SelectedItems.Add(ruleVm);
+                }
             }
         }
 
         private void OnRuleListSelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (RuleList.SelectedItem is SectionEntry)
+            if (_syncingListSelection)
             {
-                RuleList.SelectedItem = _vm.SelectedEntry;
+                return;
             }
+
+            // Extended 模式下框选或全选可能把分组标题一并选中，统一剔除分组行只保留规则。
+            var sections = RuleList.SelectedItems.OfType<SectionEntry>().Cast<object>().ToList();
+            if (sections.Count > 0)
+            {
+                _syncingListSelection = true;
+                try
+                {
+                    foreach (var section in sections)
+                    {
+                        RuleList.SelectedItems.Remove(section);
+                    }
+                }
+                finally
+                {
+                    _syncingListSelection = false;
+                }
+            }
+
+            // 注意：不要在此处回写 RuleList.SelectedItem，否则 WPF 会清空 SelectedItems 把多选折叠成单选。
+            // VM 的 SelectedEntry setter 本身会忽略 SectionEntry，保持右侧编辑目标为最近的有效规则即可。
+            _vm.NotifySelectionSetChanged();
         }
 
         // ==================== 物品 / 类别 ====================
 
-        private void OnAddItem(object sender, RoutedEventArgs e)
+        private void OnAddItemToGroup(object sender, RoutedEventArgs e)
         {
-            if (!EnsureRuleSelected())
+            if (sender is not Button { Tag: ConditionChipGroupViewModel group })
             {
                 return;
             }
@@ -386,22 +476,24 @@ namespace Poe2FilterEditor.Views
             var items = ItemPickerWindow.PickItems(this, _vm.Database);
             if (items != null && items.Count > 0)
             {
-                _vm.AddItemsToSelected(items);
+                _vm.AddItemsToGroup(group, items);
             }
         }
 
-        private void OnEditItems(object sender, RoutedEventArgs e)
+        private void OnEditItemsForGroup(object sender, RoutedEventArgs e)
         {
-            if (_vm.SelectedRule == null)
+            if (sender is Button { Tag: ConditionChipGroupViewModel group })
             {
-                return;
+                EditItemsInGroup(group);
             }
+        }
 
-            var existing = _vm.SelectedRule.ItemChips.Select(c => c.NameEn).ToList();
-            var picked = ItemPickerWindow.ManageItems(this, _vm.Database, existing);
+        private void EditItemsInGroup(ConditionChipGroupViewModel group)
+        {
+            var picked = ItemPickerWindow.ManageItems(this, _vm.Database, group.Values.ToList());
             if (picked != null)
             {
-                _vm.ReplaceItemsOnSelected(picked);
+                _vm.ReplaceItemsInGroup(group, picked);
             }
         }
 
@@ -412,21 +504,69 @@ namespace Poe2FilterEditor.Views
                 return;
             }
 
-            OnEditItems(sender, new RoutedEventArgs());
+            if ((sender as FrameworkElement)?.DataContext is ItemChipViewModel { Group: { } group })
+            {
+                EditItemsInGroup(group);
+            }
         }
 
         private void OnClassChipClick(object sender, MouseButtonEventArgs e)
         {
-            if (IsInsideButton(e.OriginalSource as DependencyObject) || _vm.SelectedRule == null)
+            if (IsInsideButton(e.OriginalSource as DependencyObject) || e.ChangedButton != MouseButton.Left)
             {
                 return;
             }
 
-            var existing = _vm.SelectedRule.ClassChips.Select(c => c.NameEn).ToList();
-            var picked = ItemPickerWindow.ManageClasses(this, _vm.Database, existing);
+            if ((sender as FrameworkElement)?.DataContext is ItemChipViewModel { Group: { } group })
+            {
+                EditClassesInGroup(group);
+            }
+        }
+
+        private void OnAddClassToGroup(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button { Tag: ConditionChipGroupViewModel group })
+            {
+                return;
+            }
+
+            var picked = ItemPickerWindow.PickClasses(this, _vm.Database);
+            if (picked != null && picked.Count > 0)
+            {
+                _vm.AddClassesToGroup(group, picked);
+            }
+        }
+
+        private void OnEditClassesForGroup(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button { Tag: ConditionChipGroupViewModel group })
+            {
+                EditClassesInGroup(group);
+            }
+        }
+
+        private void EditClassesInGroup(ConditionChipGroupViewModel group)
+        {
+            var picked = ItemPickerWindow.ManageClasses(this, _vm.Database, group.Values.ToList());
             if (picked != null)
             {
-                _vm.ReplaceClassesOnSelected(picked);
+                _vm.ReplaceClassesInGroup(group, picked);
+            }
+        }
+
+        private void OnRemoveChipGroup(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button { Tag: ConditionChipGroupViewModel group })
+            {
+                _vm.RemoveChipGroup(group);
+            }
+        }
+
+        private void OnRemoveRarityGroup(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button { Tag: RarityGroupViewModel group })
+            {
+                _vm.RemoveRarityGroup(group);
             }
         }
 
@@ -444,21 +584,6 @@ namespace Poe2FilterEditor.Views
             }
         }
 
-        private void OnAddClass(object sender, RoutedEventArgs e)
-        {
-            if (_vm.SelectedRule == null)
-            {
-                return;
-            }
-
-            var existing = _vm.SelectedRule.ClassChips.Select(c => c.NameEn).ToList();
-            var picked = ItemPickerWindow.ManageClasses(this, _vm.Database, existing);
-            if (picked != null)
-            {
-                _vm.ReplaceClassesOnSelected(picked);
-            }
-        }
-
         private bool EnsureRuleSelected()
         {
             if (_vm.SelectedRule != null)
@@ -472,17 +597,133 @@ namespace Poe2FilterEditor.Views
 
         private void OnRemoveItemChip(object sender, RoutedEventArgs e)
         {
-            if (sender is Button { Tag: string name })
+            if (sender is not Button { Tag: ItemChipViewModel chip })
             {
-                _vm.RemoveItemFromSelected(name);
+                return;
+            }
+
+            if (chip.Group != null)
+            {
+                _vm.RemoveItemFromGroup(chip.Group, chip.NameEn);
+            }
+            else
+            {
+                _vm.RemoveItemFromSelected(chip.NameEn);
             }
         }
 
         private void OnRemoveClassChip(object sender, RoutedEventArgs e)
         {
-            if (sender is Button { Tag: string name })
+            if (sender is not Button { Tag: ItemChipViewModel chip })
             {
-                _vm.RemoveClassFromSelected(name);
+                return;
+            }
+
+            if (chip.Group != null)
+            {
+                _vm.RemoveClassFromGroup(chip.Group, chip.NameEn);
+            }
+            else
+            {
+                _vm.RemoveClassFromSelected(chip.NameEn);
+            }
+        }
+
+        private void OnApplyIssueFix(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button { Tag: ValidationIssue issue })
+            {
+                _vm.ApplyQuickFixToIssue(issue);
+                e.Handled = true;
+            }
+        }
+
+        private void OnBeginEditOtherCondition(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button { Tag: OtherConditionItemViewModel item })
+            {
+                item.BeginEdit();
+            }
+        }
+
+        private void OnCancelOtherConditionEdit(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button { Tag: OtherConditionItemViewModel item })
+            {
+                item.CancelEdit();
+            }
+        }
+
+        private void OnConfirmOtherConditionEdit(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button { Tag: OtherConditionItemViewModel item })
+            {
+                return;
+            }
+
+            CommitPendingControlEdits();
+            var ok = item.Owner.TryUpdateOtherConditionInstance(item, item.EditText, out var message);
+            if (ok)
+            {
+                _vm.StatusMessage = message;
+                _vm.CustomConditionStatus = message;
+            }
+            else
+            {
+                item.EditStatus = message;
+            }
+        }
+
+        private void OnRemoveOtherCondition(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button { Tag: OtherConditionItemViewModel item })
+            {
+                item.Owner.RemoveOtherConditionInstance(item);
+                _vm.StatusMessage = "已移除这一条条件实例（Ctrl+Z 可撤销）";
+            }
+        }
+
+        private void OnBeginEditOtherAction(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button { Tag: OtherActionItemViewModel item })
+            {
+                item.BeginEdit();
+            }
+        }
+
+        private void OnCancelOtherActionEdit(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button { Tag: OtherActionItemViewModel item })
+            {
+                item.CancelEdit();
+            }
+        }
+
+        private void OnConfirmOtherActionEdit(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button { Tag: OtherActionItemViewModel item })
+            {
+                return;
+            }
+
+            CommitPendingControlEdits();
+            var ok = item.Owner.TryUpdateOtherActionInstance(item, item.EditText, out var message);
+            if (ok)
+            {
+                _vm.StatusMessage = message;
+            }
+            else
+            {
+                item.EditStatus = message;
+            }
+        }
+
+        private void OnRemoveOtherAction(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button { Tag: OtherActionItemViewModel item })
+            {
+                item.Owner.RemoveOtherActionInstance(item);
+                _vm.StatusMessage = "已移除这一条动作实例（Ctrl+Z 可撤销）";
             }
         }
 
@@ -638,24 +879,36 @@ namespace Poe2FilterEditor.Views
                 return;
             }
 
-            if (string.IsNullOrWhiteSpace(rule.SoundPath))
+            if (string.IsNullOrWhiteSpace(rule.SoundPath) || FilterCatalog.IsNone(rule.SoundPath))
             {
                 Poe2FilterEditor.Services.UserPromptService.Show(
-                    rule.HasBuiltinSound
-                        ? $"这条规则当前使用的是游戏内置提示音（PlayAlertSound，ID {rule.BuiltinSoundId}），本地没有对应的音频文件可直接播放，请放进游戏后试听。\n\n如需在这里试听，请先在上方设置一个自定义音效文件路径。"
-                        : "当前规则尚未设置提示音文件。请先选择自定义音效文件（内置提示音 ID 需在游戏内试听）。",
+                    FilterCatalog.IsNone(rule.SoundPath)
+                        ? "这条规则的自定义音效被设为关闭（None）。如需试听请先填写音频文件路径。"
+                        : rule.HasBuiltinSound
+                            ? $"这条规则当前使用的是游戏内置提示音（PlayAlertSound，ID {rule.BuiltinSoundId}），本地没有对应的音频文件可直接播放，请放进游戏后试听。\n\n如需在这里试听，请先在上方设置一个自定义音效文件路径。"
+                            : "当前规则尚未设置提示音文件。请先选择自定义音效文件（内置提示音 ID 需在游戏内试听）。",
                     "试听说明",
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);
                 return;
             }
 
-            var resolved = SoundService.Resolve(rule.SoundPath,
-                _vm.Document.FilePath, _vm.Settings.SoundRootDirectory);
-
-            if (resolved == null || !File.Exists(resolved))
+            // 分号分隔多音效时，试听第一个本地存在的文件。
+            var soundPaths = SoundService.SplitPaths(rule.SoundPath);
+            string? resolved = null;
+            foreach (var path in soundPaths)
             {
-                Poe2FilterEditor.Services.UserPromptService.Show("本地没有找到这个音效文件，无法试听。请检查路径或先在「设置」中指定音效根目录。", "试听", MessageBoxButton.OK, MessageBoxImage.Information);
+                var candidate = SoundService.Resolve(path, _vm.Document.FilePath, _vm.Settings.SoundRootDirectory);
+                if (candidate != null && File.Exists(candidate))
+                {
+                    resolved = candidate;
+                    break;
+                }
+            }
+
+            if (resolved == null)
+            {
+                Poe2FilterEditor.Services.UserPromptService.Show("本地没有找到这些音效文件，无法试听。请检查路径或先在「设置」中指定音效根目录。", "试听", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
@@ -668,9 +921,10 @@ namespace Poe2FilterEditor.Views
                 _mediaPlayer.Play();
 
                 _ = int.TryParse(rule.VolumeText, out var volumePercent);
+                var multiNote = soundPaths.Length > 1 ? $"（多音效列表共 {soundPaths.Length} 个文件，试听 {Path.GetFileName(resolved)}）" : string.Empty;
                 _vm.StatusMessage = volumePercent > 100
-                    ? $"正在试听（系统播放器上限 100%；规则设置的 {volumePercent}% 增强音量请在游戏内试听）"
-                    : $"正在试听自定义音效（音量 {volumePercent}%）";
+                    ? $"正在试听（系统播放器上限 100%；规则设置的 {volumePercent}% 增强音量请在游戏内试听）{multiNote}"
+                    : $"正在试听自定义音效（音量 {volumePercent}%）{multiNote}";
             }
             catch (Exception ex)
             {

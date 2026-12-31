@@ -192,7 +192,8 @@ namespace Poe2FilterEditor.Infrastructure
             ["Moon"] = Geometry.Parse("M 14.5 1.8 A 8.5 8.5 0 1 0 18.2 15.5 A 6.8 6.8 0 1 1 14.5 1.8 Z"),
             ["Pentagon"] = Geometry.Parse("M 10 1 L 19 7.5 L 15.5 18 L 4.5 18 L 1 7.5 Z"),
             ["UpsideDownHouse"] = Geometry.Parse("M 10 19 L 19 9 L 15 9 L 15 1.5 L 5 1.5 L 5 9 L 1 9 Z"),
-            ["Kite"] = Geometry.Parse("M 10 1 L 18 8 L 10 19 L 2 8 Z")
+            ["Kite"] = Geometry.Parse("M 10 1 L 18 8 L 10 19 L 2 8 Z"),
+            ["Raindrop"] = Geometry.Parse("M 10 1.5 C 13 6 17 10 17 13.5 A 7 7 0 1 1 3 13.5 C 3 10 7 6 10 1.5 Z")
         };
 
         static MinimapShapeConverter()

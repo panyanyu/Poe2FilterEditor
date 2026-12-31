@@ -71,12 +71,12 @@ namespace Poe2FilterEditor.Models
 
         /// <summary>
         /// 1.0 起已废弃的类别：旧过滤器里的 Class 值需要改写为新类别才能继续命中。
+        /// Currency 在 1.0 中仍是有效类别（内置表保留 2 条特殊通货），不在此列。
         /// </summary>
         public static readonly IReadOnlyDictionary<string, string> RetiredClasses =
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
-                ["Shields"] = "Shields 已拆分为 Tower Shields（塔盾）、Crest Shields（纹章盾）、Targes（圆盾），请改用新类别。",
-                ["Currency"] = "Currency 在 1.0 中已拆分：可堆叠通货请改用 Stackable Currency（可堆叠通货）等更具体的类别，旧类别可能无法命中。"
+                ["Shields"] = "Shields 已拆分为 Tower Shields（塔盾）、Crest Shields（纹章盾）、Targes（圆盾），请改用新类别。"
             };
 
         public static readonly string[] EffectColors =
@@ -91,11 +91,11 @@ namespace Poe2FilterEditor.Models
 
         public static readonly string[] IconShapes =
         {
-            "Circle", "Diamond", "Hexagon", "Square", "Star", "Triangle", "Cross", "Moon", "Pentagon",
+            "Circle", "Diamond", "Hexagon", "Square", "Star", "Triangle", "Cross", "Moon", "Raindrop", "Pentagon",
             "UpsideDownHouse", "Kite"
         };
 
-        public static readonly string[] IconSizes = { "0", "1", "2" };
+        public static readonly string[] IconSizes = { "0", "1", "2", "-1" };
 
         public static readonly IReadOnlyList<ConditionDefinition> Conditions = new List<ConditionDefinition>
         {
@@ -114,7 +114,7 @@ namespace Poe2FilterEditor.Models
             new("WaystoneTier", "引路石阶级", ConditionValueKind.Number, false, null, "引路石的阶级。"),
             new("MapTier", "地图阶级", ConditionValueKind.Number, false, null, "地图阶级。"),
             new("LinkedSockets", "已连接插槽", ConditionValueKind.Number, false, null, "最大连接插槽数。"),
-            new("Sockets", "插槽", ConditionValueKind.Text, true, null, "插槽数量或颜色组合，例如 Sockets >= 3 或 Sockets \"R-G-B\"。"),
+            new("Sockets", "插槽", ConditionValueKind.Text, true, null, "插槽数量或颜色组合，例如 Sockets >= 3、Sockets >= 5GGG 或 Sockets \"R-G-B\"。"),
             new("Height", "高度", ConditionValueKind.Number, false, null, "物品占用的高度格数。"),
             new("Width", "宽度", ConditionValueKind.Number, false, null, "物品占用的宽度格数。"),
             new("Corrupted", "已腐化", ConditionValueKind.Boolean, false, null, "物品是否被腐化。"),
@@ -145,12 +145,15 @@ namespace Poe2FilterEditor.Models
             new("SetTextColor", "文字颜色", "四个数字：红 绿 蓝 透明度"),
             new("SetFontSize", "字体大小", "1 ~ 45"),
             new("PlayEffect", "掉落光柱", "颜色，可附加 Temp"),
-            new("MinimapIcon", "小地图图标", "大小 0-2、颜色、形状"),
-            new("PlayAlertSound", "内置提示音", "游戏内置音效 ID（如 1~16），可附加音量 0~300"),
-            new("CustomAlertSound", "自定义音效", "音效文件路径，可附加音量"),
-            new("CustomAlertSoundOptional", "自定义音效（可选）", "音效文件缺失时静默"),
+            new("MinimapIcon", "小地图图标", "大小 0-2、颜色、形状，或 -1 关闭图标"),
+            new("PlayAlertSound", "内置提示音", "游戏内置音效 ID（如 1~16），可附加音量 0~300，或 None 关闭"),
+            new("PlayAlertSoundPositional", "位置内置提示音", "在物品位置播放内置音效 ID（1~16），可附加音量 0~300，或 None 关闭"),
+            new("CustomAlertSound", "自定义音效", "音效文件路径，可附加音量；多个路径用英文分号分隔可随机播放，None 关闭"),
+            new("CustomAlertSoundOptional", "自定义音效（可选）", "音效文件缺失时静默；多个路径用英文分号分隔"),
             new("DisableDropSound", "关闭掉落音", "可带 True/False，省略时等同 True"),
             new("EnableDropSound", "开启掉落音", "无参数"),
+            new("DisableDropSoundIfAlertSound", "有提示音时关闭掉落音", "仅在规则带有提示音时关闭默认掉落音，无参数"),
+            new("EnableDropSoundIfAlertSound", "有提示音时恢复掉落音", "恢复有提示音时的默认掉落音，无参数"),
             new("Continue", "继续匹配（Continue）", "命中后仍继续向下匹配其它规则（用于叠加颜色/音效），会打破「首条命中即停止」规则")
         };
 
@@ -233,10 +236,78 @@ namespace Poe2FilterEditor.Models
             "triangle" => "三角",
             "cross" => "十字",
             "moon" => "月牙",
+            "raindrop" => "雨滴",
             "pentagon" => "五边形",
             "upsidedownhouse" => "倒屋形",
             "kite" => "风筝形",
             _ => shape
         };
+
+        /// <summary>
+        /// 官方 Full Release（Conquerors of Wraeclast）公告 Renamed Items 的全部 54 个「旧名 -> 新名」映射。
+        /// 用于旧过滤器校验提示与一键替换，不写入过滤器之外的字段。
+        /// </summary>
+        public static readonly IReadOnlyDictionary<string, string> RenamedBaseTypes =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Ancient Greatblade"] = "Chieftain Sword",
+                ["Sword Spear"] = "Bladed Spear",
+                ["Stun III"] = "Relentless Stun",
+                ["Jagged Ground I"] = "Jagged Ground",
+                ["Jagged Ground II"] = "Tectonic Ground",
+                ["Brutality III"] = "Pure Brutality",
+                ["Eternal Flame III"] = "Inferno",
+                ["Elemental Armament III"] = "Elemental Conflux",
+                ["Nova Projectiles I"] = "Nova Projectiles",
+                ["Blind I"] = "Surprise Attack",
+                ["Blind II"] = "Blinding Potency",
+                ["Projectile Acceleration I"] = "Projectile Acceleration",
+                ["Projectile Acceleration II"] = "Phasing",
+                ["Projectile Deceleration I"] = "Heavy Projectiles I",
+                ["Projectile Deceleration II"] = "Heavy Projectiles II",
+                ["Overcharge"] = "Overamplification",
+                ["Pin I"] = "Pin",
+                ["Bounty I"] = "Bounty",
+                ["Crescendo III"] = "Ancestral Crescendo",
+                ["Swift Affliction III"] = "Acute Affliction",
+                ["Shock Conduction"] = "Shock Conduction I",
+                ["Ambush"] = "Find Weakness",
+                ["Rapid Casting III"] = "Shifting Rapid Casting",
+                ["Galvanic Shards"] = "Shockburst Shards",
+                ["Shockburst Rounds"] = "Galvanic Rounds",
+                ["Ammo Conservation III"] = "Measured Ammo Conservation",
+                ["Fresh Clip I"] = "Fresh Clip",
+                ["Fresh Clip II"] = "Rapid Clip",
+                ["Mirage Archer"] = "Projected Mirage",
+                ["Upheaval I"] = "Upheaval",
+                ["Upheaval II"] = "Seismic Upheaval",
+                ["Bidding III"] = "Master's Will",
+                ["Profanity I"] = "Profanity",
+                ["Profanity II"] = "Pervasive Profanity",
+                ["Flamepierce"] = "Innocence's Ambition",
+                ["Freezefork"] = "Sin's Lament",
+                ["Ambrosia"] = "Ambrosia I",
+                ["Remnant Potency I"] = "Remnant Potency",
+                ["Remnant Potency II"] = "Remnant Resonance",
+                ["Refraction III"] = "Subjugation",
+                ["Mark for Death"] = "Mark for Death I",
+                ["Inhibitor"] = "Charge Inhibitor",
+                ["Living Lightning"] = "Living Lightning I",
+                ["Durability"] = "Durability I",
+                ["Mark of Siphoning"] = "Mark of Siphoning I",
+                ["Thrill of the Kill"] = "Thrill of the Kill I",
+                ["Accelerated Growth II"] = "Malignant Growth",
+                ["Fan The Flames"] = "Fan The Flames I",
+                ["Empowered Sparks I"] = "Charged Sparks",
+                ["Empowered Sparks II"] = "Polar Sparks",
+                ["Practical Magic I"] = "Practical Magic",
+                ["Nova Projectiles II"] = "Burst Nova",
+                ["Rune of Acrobatics"] = "Rune of Liberation",
+                ["Legacy of A Worthy Foe"] = "Legacy of Eyes of the Runefather"
+            };
+
+        /// <summary>官方音效/光柱动作的关闭值 None（词法去引号后均为 None）。</summary>
+        public static bool IsNone(string? value) =>
+            !string.IsNullOrEmpty(value) && value.Equals("None", StringComparison.OrdinalIgnoreCase);
     }
 }

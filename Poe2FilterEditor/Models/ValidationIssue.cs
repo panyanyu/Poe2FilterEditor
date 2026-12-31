@@ -28,6 +28,19 @@ namespace Poe2FilterEditor.Models
 
         public FilterRule? Rule { get; }
 
+        /// <summary>可选快速修复标识（例如 RenameBaseType 表示把 QuickFixFrom 物品名替换为 QuickFixTo）。</summary>
+        public string? QuickFixKind { get; init; }
+
+        public string? QuickFixFrom { get; init; }
+
+        public string? QuickFixTo { get; init; }
+
+        public bool HasQuickFix =>
+            QuickFixKind == "RenameBaseType"
+            && Rule != null
+            && !string.IsNullOrWhiteSpace(QuickFixFrom)
+            && !string.IsNullOrWhiteSpace(QuickFixTo);
+
         public int LineNumber => Rule?.LineNumber ?? 0;
 
         public string SeverityText => Severity switch

@@ -112,6 +112,21 @@ namespace Poe2FilterEditor.Services
                 {
                     case "BASETYPE":
                     {
+                        // 官方改名提示同时覆盖 == 与隐式匹配：命中已知旧名时给可一键修复警告，不再重复刷“未收录”提示。
+                        foreach (var rawValue in condition.Values)
+                        {
+                            if (FilterCatalog.RenamedBaseTypes.TryGetValue(rawValue.Trim(), out var renamedTo))
+                            {
+                                issues.Add(new ValidationIssue(IssueSeverity.Warning,
+                                    $"物品名「{rawValue}」在 1.0 中已改名为「{renamedTo}」，旧名可能无法命中（可点右侧「替换」或上方一键替换全部）。", rule)
+                                {
+                                    QuickFixKind = "RenameBaseType",
+                                    QuickFixFrom = rawValue,
+                                    QuickFixTo = renamedTo
+                                });
+                            }
+                        }
+
                         // 只有 == 精确匹配才能按完整基底名查映射表；隐式值常是 "Legacy of" 这类子串前缀。
                         if (condition.Op != CompareOp.Equal)
                         {
@@ -121,11 +136,18 @@ namespace Poe2FilterEditor.Services
                         var classConditions = rule.FindConditions("Class").ToList();
                         foreach (var value in condition.Values)
                         {
+                            var isRenamed = FilterCatalog.RenamedBaseTypes.ContainsKey(value.Trim());
                             var entry = database.Lookup(value);
-                            if (entry.IsUnknown)
+                            if (entry.IsUnknown && !isRenamed)
                             {
                                 issues.Add(new ValidationIssue(IssueSeverity.Info,
                                     $"物品名「{value}」不在内置国服映射表中，界面会显示英文原名。", rule));
+                            }
+
+                            if (entry.IsRemoved)
+                            {
+                                issues.Add(new ValidationIssue(IssueSeverity.Warning,
+                                    $"基底「{entry.NameCn}」（{value}）在官方 1.0 Removed Items 清单中，请核对当前版本是否仍掉落（少数旧基底仍用于特定传奇，属于官方保留数据的冲突项）。", rule));
                             }
 
                             // 少量明确基底与 Class 不符时提醒；大量基底列表与窄 Class 白名单取交集是主流过滤器的常见写法，不刷屏。
@@ -184,7 +206,7 @@ namespace Poe2FilterEditor.Services
                             if (!int.TryParse(value, out _) && !IsSocketColorGroup(value))
                             {
                                 issues.Add(new ValidationIssue(IssueSeverity.Warning,
-                                    "Sockets 的值应为数字（例如 >= 3）或颜色组合（例如 \"R-G-B\"）。", rule));
+                                    "Sockets 的值应为数字（例如 >= 3）或颜色组合（例如 >= 5GGG 或 \"R-G-B\"）。", rule));
                             }
                         }
 
@@ -228,11 +250,11 @@ namespace Poe2FilterEditor.Services
 
                 if (action.IsColorAction)
                 {
-                    // 透明度参数可省略（官方默认 255），3 个或 4 个参数都合法。
+                    // 透明度参数可省略：背景官方缺省 240，边框与文字官方缺省 255。
                     if (action.Args.Count is < 3 or > 4 || action.Args.Any(a => !IsByte(a)))
                     {
                         issues.Add(new ValidationIssue(IssueSeverity.Error,
-                            $"「{action.Definition!.ChineseName}」需要 3 个或 4 个 0-255 的数值（红 绿 蓝 [透明度]，透明度缺省 255）。", rule));
+                            $"「{action.Definition!.ChineseName}」需要 3 个或 4 个 0-255 的数值（红 绿 蓝 [透明度]，背景缺省 240、边框/文字缺省 255）。", rule));
                     }
                 }
                 else if (action.Keyword.Equals("SetFontSize", StringComparison.OrdinalIgnoreCase))
@@ -244,16 +266,22 @@ namespace Poe2FilterEditor.Services
                 }
                 else if (action.Keyword.Equals("PlayEffect", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (action.Args.Count == 0 || !FilterCatalog.EffectColors.Contains(action.Args[0], StringComparer.OrdinalIgnoreCase))
+                    if (action.Args.Count == 0
+                        || (!FilterCatalog.IsNone(action.ArgAt(0))
+                            && !FilterCatalog.EffectColors.Contains(action.Args[0], StringComparer.OrdinalIgnoreCase)))
                     {
-                        issues.Add(new ValidationIssue(IssueSeverity.Error, "掉落光柱需要一个有效颜色，例如 Red。", rule));
+                        issues.Add(new ValidationIssue(IssueSeverity.Error, "掉落光柱需要一个有效颜色（例如 Red）或官方关闭值 None。", rule));
                     }
                 }
                 else if (action.Keyword.Equals("MinimapIcon", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (action.Args.Count < 3)
+                    if (action.ArgAt(0) == "-1")
                     {
-                        issues.Add(new ValidationIssue(IssueSeverity.Error, "小地图图标需要三个参数：大小 颜色 形状。", rule));
+                        // 官方 Disabled Value：MinimapIcon -1，单参数即可关闭图标。
+                    }
+                    else if (action.Args.Count < 3)
+                    {
+                        issues.Add(new ValidationIssue(IssueSeverity.Error, "小地图图标需要三个参数：大小 颜色 形状（或用 -1 关闭）。", rule));
                     }
                     else
                     {
@@ -277,7 +305,7 @@ namespace Poe2FilterEditor.Services
                 {
                     if (action.Args.Count == 0 || string.IsNullOrWhiteSpace(action.Args[0]))
                     {
-                        issues.Add(new ValidationIssue(IssueSeverity.Error, "自定义音效缺少文件路径。", rule));
+                        issues.Add(new ValidationIssue(IssueSeverity.Error, "自定义音效缺少文件路径（或使用 None 关闭）。", rule));
                         continue;
                     }
 
@@ -286,22 +314,43 @@ namespace Poe2FilterEditor.Services
                         issues.Add(new ValidationIssue(IssueSeverity.Warning, "音效音量需在 0-300 之间。", rule));
                     }
 
-                    if (!SoundService.HasKnownExtension(action.Args[0]))
+                    if (FilterCatalog.IsNone(action.ArgAt(0)))
                     {
-                        issues.Add(new ValidationIssue(IssueSeverity.Warning, "音效文件建议使用 .mp3 / .wav / .ogg 格式。", rule));
+                        continue;
                     }
 
-                    if (!SoundService.Exists(action.Args[0], document.FilePath, soundRoot))
+                    // 官方支持分号分隔多个文件随机播放：逐个检查扩展名与存在性，None 已由上方短路。
+                    var soundPaths = SoundService.SplitPaths(action.ArgAt(0));
+                    var badExtensionPaths = soundPaths.Where(p => !SoundService.HasKnownExtension(p)).ToList();
+                    if (badExtensionPaths.Count > 0)
                     {
+                        var message = badExtensionPaths.Count == soundPaths.Length
+                            ? "音效文件建议使用 .mp3 / .wav / .ogg 格式。"
+                            : $"部分音效文件建议使用 .mp3 / .wav / .ogg 格式：{string.Join("；", badExtensionPaths)}";
+                        issues.Add(new ValidationIssue(IssueSeverity.Warning, message, rule));
+                    }
+
+                    var missingPaths = SoundService.FindMissingPaths(action.ArgAt(0), document.FilePath, soundRoot);
+                    if (missingPaths.Count > 0)
+                    {
+                        var names = missingPaths.Count <= 3
+                            ? string.Join("、", missingPaths)
+                            : $"{string.Join("、", missingPaths.Take(3))} 等 {missingPaths.Count} 个文件";
                         issues.Add(new ValidationIssue(IssueSeverity.Info,
-                            $"音效文件「{action.Args[0]}」在本地未找到（若音频在游戏目录内仍可用，请确认随过滤器一起分发/放置）。", rule));
+                            $"音效文件「{names}」在本地未找到（若音频在游戏目录内仍可用，请确认随过滤器一起分发/放置）。", rule));
                     }
                 }
-                else if (action.Keyword.Equals("PlayAlertSound", StringComparison.OrdinalIgnoreCase))
+                else if (action.Keyword.Equals("PlayAlertSound", StringComparison.OrdinalIgnoreCase)
+                    || action.Keyword.Equals("PlayAlertSoundPositional", StringComparison.OrdinalIgnoreCase))
                 {
+                    if (action.Args.Count == 1 && FilterCatalog.IsNone(action.ArgAt(0)))
+                    {
+                        continue;
+                    }
+
                     if (!int.TryParse(action.ArgAt(0), out var soundId) || soundId is < 1 or > 16)
                     {
-                        issues.Add(new ValidationIssue(IssueSeverity.Warning, "内置提示音 PlayAlertSound 音效 ID 官方范围为 1~16。", rule));
+                        issues.Add(new ValidationIssue(IssueSeverity.Warning, $"内置提示音 {action.Keyword} 音效 ID 官方范围为 1~16（或用 None 关闭）。", rule));
                     }
 
                     if (action.Args.Count > 1 && (!int.TryParse(action.ArgAt(1), out var bVolume) || bVolume < 0 || bVolume > 300))
@@ -352,10 +401,33 @@ namespace Poe2FilterEditor.Services
             return false;
         }
 
-        private static bool IsSocketColorGroup(string value) =>
-            value.Length > 0 && value.All(ch =>
-                ch == '-' || ch == 'r' || ch == 'g' || ch == 'b' || ch == 'w' || ch == 'a'
-                || ch == 'R' || ch == 'G' || ch == 'B' || ch == 'W' || ch == 'A');
+        /// <summary>支持官方 5GGG 这类“最小孔数+颜色”写法以及 R-G-B / 5GBD 等颜色组合；D 代表 Delve 孔色。</summary>
+        private static bool IsSocketColorGroup(string value)
+        {
+            if (value.Length == 0 || value == "-")
+            {
+                return false;
+            }
+
+            var hasColor = false;
+            foreach (var ch in value)
+            {
+                if (char.IsDigit(ch) || ch == '-')
+                {
+                    continue;
+                }
+
+                if (ch is 'r' or 'g' or 'b' or 'w' or 'a' or 'd' or 'R' or 'G' or 'B' or 'W' or 'A' or 'D')
+                {
+                    hasColor = true;
+                    continue;
+                }
+
+                return false;
+            }
+
+            return hasColor;
+        }
 
         private static bool IsByte(string value) => byte.TryParse(value, out _);
     }

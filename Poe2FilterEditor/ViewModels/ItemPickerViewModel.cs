@@ -46,6 +46,7 @@ namespace Poe2FilterEditor.ViewModels
             Display = item.NameCn;
             Sub = string.IsNullOrEmpty(item.ClassCn) ? item.NameEn : $"{item.NameEn} · {item.ClassCn}";
             IsUnknown = item.IsUnknown;
+            IsRemoved = item.IsRemoved;
         }
 
         public ItemPickRow(ClassEntry cls)
@@ -75,6 +76,8 @@ namespace Poe2FilterEditor.ViewModels
         public string Sub { get; }
 
         public bool IsUnknown { get; }
+
+        public bool IsRemoved { get; }
 
         public bool IsSelected
         {
@@ -173,6 +176,22 @@ namespace Poe2FilterEditor.ViewModels
 
         /// <summary>补录映射只对普通物品有意义。</summary>
         public bool ShowCustomEntry => Mode == PickerMode.Items;
+
+        public bool ShowRemovedFilter => Mode == PickerMode.Items;
+
+        private bool _showRemovedItems;
+
+        public bool ShowRemovedItems
+        {
+            get => _showRemovedItems;
+            set
+            {
+                if (SetProperty(ref _showRemovedItems, value))
+                {
+                    Refresh();
+                }
+            }
+        }
 
         public RangeObservableCollection<ItemPickRow> Rows { get; } = new();
 
@@ -346,16 +365,18 @@ namespace Poe2FilterEditor.ViewModels
             else
             {
                 var classEn = SelectedClassFilter?.En;
-                foreach (var entry in _database.Search(SearchText, classEn))
+                foreach (var entry in _database.Search(SearchText, classEn, includeRemoved: ShowRemovedItems))
                 {
                     Add(new ItemPickRow(entry));
                 }
 
-                // 未收录的已选物品补到列表顶部；用 HashSet 判存在，避免 O(已选 × 行数) 扫描。
+                // 未收录或默认隐藏（如已移除）但已选中的物品仍补到列表顶部，方便取消勾选而不丢项。
                 var extraUnknown = _selectedKeys
                     .Where(k => !visibleKeys.Contains(k))
-                    .Where(k => query.Length == 0 || k.Contains(query, StringComparison.OrdinalIgnoreCase))
-                    .Where(k => SelectedClassFilter?.En == null || string.IsNullOrEmpty(_database.Lookup(k).ClassEn))
+                    .Where(k => query.Length == 0 || k.Contains(query, StringComparison.OrdinalIgnoreCase) || _database.Lookup(k).NameCn.Contains(query, StringComparison.OrdinalIgnoreCase))
+                    .Where(k => SelectedClassFilter?.En == null
+                        || string.IsNullOrEmpty(_database.Lookup(k).ClassEn)
+                        || _database.Lookup(k).ClassEn.Equals(SelectedClassFilter.En, StringComparison.OrdinalIgnoreCase))
                     .Select(k => new ItemPickRow(_database.Lookup(k)))
                     .ToList();
                 if (extraUnknown.Count > 0)

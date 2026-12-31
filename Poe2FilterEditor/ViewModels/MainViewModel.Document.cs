@@ -89,6 +89,8 @@ namespace Poe2FilterEditor.ViewModels
             _coalesceUndoTimer.Stop();
             _undo.Clear();
             _redo.Clear();
+            _undoPaths.Clear();
+            _redoPaths.Clear();
             _coalesceRule = null;
             _savedText = FilterWriter.Write(_document, false);
             _document.IsDirty = false;
@@ -464,7 +466,8 @@ namespace Poe2FilterEditor.ViewModels
                 FilteredIssues.Add(issue);
             }
 
-            RaisePropertyChanged(nameof(IssueSummaryText));
+            RaisePropertyChanged(nameof(IssueSummaryText), nameof(HasRenameQuickFixes));
+            (RenameAllFixesCommand as RelayCommand)?.RaiseCanExecuteChanged();
         }
 
         /// <summary>单击问题即定位：若规则被搜索或折叠隐藏则只清除搜索/展开目标所在分组，并切到相关页签。</summary>
@@ -625,28 +628,139 @@ namespace Poe2FilterEditor.ViewModels
         private void DeleteRule()
         {
             CommitPendingEdits?.Invoke();
-            var rule = SelectedRule?.Model;
-            if (rule == null)
+            var targets = GetBatchTargetRules()
+                .OrderBy(r => _document.Nodes.IndexOf(r)).ToList();
+            if (targets.Count == 0)
             {
                 return;
             }
 
+            var targetSet = targets.ToHashSet();
             var allRules = _document.Rules.ToList();
-            var ordinal = allRules.IndexOf(rule);
-            var targetAfterDelete = ordinal > 0
-                ? allRules[ordinal - 1]
-                : allRules.Count > 1 ? allRules[1] : null;
+            var firstOrdinal = allRules.IndexOf(targets[0]);
+            FilterRule? targetAfterDelete = null;
+            for (var i = firstOrdinal - 1; i >= 0; i--)
+            {
+                if (!targetSet.Contains(allRules[i]))
+                {
+                    targetAfterDelete = allRules[i];
+                    break;
+                }
+            }
+
+            if (targetAfterDelete == null)
+            {
+                for (var i = firstOrdinal + 1; i < allRules.Count; i++)
+                {
+                    if (!targetSet.Contains(allRules[i]))
+                    {
+                        targetAfterDelete = allRules[i];
+                        break;
+                    }
+                }
+            }
 
             PushUndo(false);
-            TakeTitleLine(rule);
-            _document.Nodes.Remove(rule);
+            // 自后往前删，避免移除标题注释或前一条规则后索引漂移。
+            foreach (var rule in targets.OrderByDescending(r => _document.Nodes.IndexOf(r)).ToList())
+            {
+                TakeTitleLine(rule);
+                _document.Nodes.Remove(rule);
+            }
+
             FilterWriter.UpdateLineNumbers(_document);
             SyncDirtyState();
 
             RebuildEntries(preferredModel: targetAfterDelete);
             RebuildPreview();
             Validate();
-            StatusMessage = "已删除规则（可按 Ctrl+Z 撤销）";
+            StatusMessage = targets.Count == 1
+                ? "已删除规则（可按 Ctrl+Z 撤销）"
+                : $"已删除 {targets.Count} 条规则（可按 Ctrl+Z 一次撤销）";
+            NotifySelectionSetChanged();
+        }
+
+        private List<FilterRule> GetBatchTargetRules()
+        {
+            var fromView = GetMultiSelectedRules?.Invoke()
+                .Where(r => r != null && _document.Nodes.Contains(r))
+                .Distinct()
+                .ToList();
+            if (fromView is { Count: > 0 })
+            {
+                return fromView;
+            }
+
+            return SelectedRule != null ? new List<FilterRule> { SelectedRule.Model } : new List<FilterRule>();
+        }
+
+        private bool CanMoveSelectedSingle() => SelectedRule != null && GetBatchTargetRules().Count <= 1;
+
+        public bool IsMultiSelectActive => GetBatchTargetRules().Count > 1;
+
+        public string MultiSelectHint => IsMultiSelectActive
+            ? $"已选中 {GetBatchTargetRules().Count} 条规则：下方显示/隐藏/启停/删除与右键批量操作作用于全部选中规则"
+            : string.Empty;
+
+        public void NotifySelectionSetChanged()
+        {
+            RaisePropertyChanged(nameof(IsMultiSelectActive), nameof(MultiSelectHint), nameof(ToggleDisableLabel));
+            RaiseCommandStates();
+        }
+
+        public void BatchSetShow(bool show)
+        {
+            CommitPendingEdits?.Invoke();
+            var targets = GetBatchTargetRules();
+            if (targets.Count == 0)
+            {
+                return;
+            }
+
+            PushUndo(false);
+            foreach (var rule in targets)
+            {
+                rule.IsDisabled = false;
+                rule.IsShow = show;
+                rule.MarkModified();
+            }
+
+            RefreshAfterBatchRulesEdit(targets.Count == 1
+                ? (show ? "已设为显示（Show）" : "已设为隐藏（Hide）")
+                : $"已将 {targets.Count} 条选中规则设为「{(show ? "显示 Show" : "隐藏 Hide")}」（一次 Ctrl+Z 撤销）");
+        }
+
+        private void ToggleDisableRules()
+        {
+            CommitPendingEdits?.Invoke();
+            var targets = GetBatchTargetRules();
+            if (targets.Count == 0)
+            {
+                return;
+            }
+
+            var targetDisabled = !targets.All(r => r.IsDisabled);
+            PushUndo(false);
+            foreach (var rule in targets)
+            {
+                rule.IsDisabled = targetDisabled;
+                rule.MarkModified();
+            }
+
+            RefreshAfterBatchRulesEdit(targets.Count == 1
+                ? (targetDisabled ? "已停用规则" : "已启用规则")
+                : $"已批量{(targetDisabled ? "停用" : "启用")} {targets.Count} 条规则（一次 Ctrl+Z 撤销）");
+        }
+
+        private void RefreshAfterBatchRulesEdit(string message)
+        {
+            FilterWriter.UpdateLineNumbers(_document);
+            SyncDirtyState();
+            RebuildEntries(preferredModel: SelectedRule?.Model);
+            RebuildPreview();
+            Validate();
+            StatusMessage = message;
+            NotifySelectionSetChanged();
         }
 
         private void MoveRule(int direction)
@@ -819,22 +933,169 @@ namespace Poe2FilterEditor.ViewModels
 
         public void AddUniquesToSelected(IEnumerable<UniqueEntry> uniques)
         {
+            CommitPendingEdits?.Invoke();
             var rule = SelectedRule;
             if (rule == null)
             {
                 return;
             }
 
-            var list = uniques.ToList();
+            var list = uniques.Where(u => u != null).ToList();
             if (list.Count == 0)
             {
                 return;
             }
 
-            rule.AddUniques(list);
+            var baseCount = list.Select(u => u.BaseEn)
+                .Where(b => !string.IsNullOrWhiteSpace(b))
+                .Distinct(StringComparer.OrdinalIgnoreCase).Count();
+            if (baseCount == 0)
+            {
+                return;
+            }
 
-            var baseCount = list.Select(u => u.BaseEn).Distinct(StringComparer.OrdinalIgnoreCase).Count();
-            StatusMessage = $"已按 {list.Count} 件传奇添加筛选：{baseCount} 个基底（同基底的其它传奇也会命中）";
+            if (rule.CanAddUniqueToCurrentRule)
+            {
+                rule.AddUniques(list);
+                StatusMessage = $"已按 {list.Count} 件传奇添加筛选：{baseCount} 个基底（同基底的其它传奇也会命中）";
+                return;
+            }
+
+            // 当前规则已有非纯 Unique 稀有度：复制外观自动新建一条启用的独立传奇规则，原规则保持不动。
+            PushUndo(false);
+            var model = rule.Model;
+            var created = new FilterRule
+            {
+                IsShow = true,
+                IsDisabled = false,
+                OriginallyDisabled = false
+            };
+
+            foreach (var keyword in CopyableAppearanceActions)
+            {
+                var sourceAction = model.GetAction(keyword);
+                if (sourceAction != null)
+                {
+                    created.AddAction(sourceAction.Clone());
+                }
+            }
+
+            var rarity = new FilterCondition("Rarity", CompareOp.Implicit);
+            rarity.Values.Add("Unique");
+            created.AddCondition(rarity);
+
+            var baseCondition = new FilterCondition("BaseType", CompareOp.Equal);
+            baseCondition.Values.AddRange(list.Select(u => u.BaseEn)
+                .Where(b => !string.IsNullOrWhiteSpace(b))
+                .Distinct(StringComparer.OrdinalIgnoreCase));
+            created.AddCondition(baseCondition);
+            created.MarkModified();
+
+            var sourceTitle = GetRuleTitle(model);
+            var legendTitle = string.IsNullOrWhiteSpace(sourceTitle)
+                ? $"传奇基底筛选（{list.Count} 件）"
+                : $"{sourceTitle} - 传奇";
+            if (legendTitle.Length > 60)
+            {
+                legendTitle = legendTitle.Substring(0, 60) + "…";
+            }
+
+            var block = new List<FilterNode>
+            {
+                new BlankNode { Count = 1 },
+                new CommentNode { Lines = { "# " + legendTitle } },
+                created
+            };
+            var insertAt = _document.Nodes.IndexOf(model) + 1;
+            _document.Nodes.InsertRange(insertAt, block);
+            FilterWriter.UpdateLineNumbers(_document);
+            SyncDirtyState();
+
+            if (!string.IsNullOrWhiteSpace(SearchText))
+            {
+                SearchText = string.Empty;
+            }
+
+            RebuildEntries(preferredModel: created);
+            var createdVm = Entries.OfType<RuleViewModel>().FirstOrDefault(v => ReferenceEquals(v.Model, created));
+            if (createdVm != null)
+            {
+                SelectedEntry = createdVm;
+            }
+
+            RebuildPreview();
+            Validate();
+            StatusMessage = $"原规则已有非纯传奇稀有度，已复制外观新建独立启用传奇规则（{baseCount} 个基底），原规则未改动；可 Ctrl+Z 撤销";
+        }
+
+        // ==================== 按比较符分组的物品 / 类别编辑 ====================
+
+        public void AddItemsToGroup(ConditionChipGroupViewModel group, IEnumerable<ItemEntry> items)
+        {
+            CommitPendingEdits?.Invoke();
+            var added = group.AddValues(items.Where(i => i != null).Select(i => i.NameEn));
+            StatusMessage = added > 0
+                ? $"已为「{group.GroupTitle}」新增 {added} 个物品"
+                : "所选物品已在本组中，未重复添加";
+        }
+
+        public void ReplaceItemsInGroup(ConditionChipGroupViewModel group, IEnumerable<ItemEntry> items)
+        {
+            CommitPendingEdits?.Invoke();
+            var list = items.Where(i => i != null).ToList();
+            group.SetValues(list.Select(i => i.NameEn));
+            StatusMessage = $"已更新「{group.GroupTitle}」的物品列表（共 {list.Count} 项）";
+        }
+
+        public void RemoveItemFromGroup(ConditionChipGroupViewModel group, string nameEn)
+        {
+            CommitPendingEdits?.Invoke();
+            group.RemoveValue(nameEn);
+        }
+
+        public void RemoveChipGroup(ConditionChipGroupViewModel group)
+        {
+            CommitPendingEdits?.Invoke();
+            if (!group.CanRemove)
+            {
+                return;
+            }
+
+            group.Clear();
+            StatusMessage = $"已移除「{group.GroupTitle}」整组条件（Ctrl+Z 可撤销）";
+        }
+
+        public void RemoveRarityGroup(RarityGroupViewModel group)
+        {
+            CommitPendingEdits?.Invoke();
+            if (!group.CanRemove)
+            {
+                return;
+            }
+
+            group.Clear();
+            StatusMessage = "已移除这组稀有度条件（Ctrl+Z 可撤销）";
+        }
+
+        public void AddClassesToGroup(ConditionChipGroupViewModel group, IEnumerable<string> classes)
+        {
+            CommitPendingEdits?.Invoke();
+            var added = group.AddValues(classes);
+            StatusMessage = added > 0 ? $"已为「{group.GroupTitle}」添加 {added} 个类别" : "所选类别已在本组中";
+        }
+
+        public void ReplaceClassesInGroup(ConditionChipGroupViewModel group, IEnumerable<string> classes)
+        {
+            CommitPendingEdits?.Invoke();
+            var list = classes.Where(c => !string.IsNullOrWhiteSpace(c)).ToList();
+            group.SetValues(list);
+            StatusMessage = $"已更新「{group.GroupTitle}」的类别列表（共 {list.Count} 个）";
+        }
+
+        public void RemoveClassFromGroup(ConditionChipGroupViewModel group, string classEn)
+        {
+            CommitPendingEdits?.Invoke();
+            group.RemoveValue(classEn);
         }
 
         public void AddClassesToSelected(IEnumerable<string> classes)
@@ -894,6 +1155,101 @@ namespace Poe2FilterEditor.ViewModels
 
             CustomConditionStatus = message;
             StatusMessage = message;
+        }
+
+        // ==================== 改名快速修复 ====================
+
+        public bool HasRenameQuickFixes => Issues.Any(i => i.HasQuickFix);
+
+        public void ApplyQuickFixToIssue(ValidationIssue? issue)
+        {
+            if (issue?.HasQuickFix != true || issue.Rule == null)
+            {
+                return;
+            }
+
+            CommitPendingEdits?.Invoke();
+            PushUndo(false);
+            var count = RenameBaseTypeValues(issue.Rule, issue.QuickFixFrom!, issue.QuickFixTo!);
+            if (count == 0)
+            {
+                StatusMessage = "该规则里已经没有对应的旧名称（可能已被修改）。";
+                return;
+            }
+
+            AfterQuickFixApplied(
+                $"已将「{issue.QuickFixFrom}」替换为「{issue.QuickFixTo}」（{count} 处，Ctrl+Z 可撤销）",
+                issue.Rule);
+        }
+
+        public void ApplyAllRenameQuickFixes()
+        {
+            CommitPendingEdits?.Invoke();
+            var targets = Issues
+                .Where(i => i.HasQuickFix && i.Rule != null)
+                .GroupBy(i => (Rule: i.Rule!, From: i.QuickFixFrom!.ToLowerInvariant()))
+                .Select(g => g.First())
+                .ToList();
+            if (targets.Count == 0)
+            {
+                return;
+            }
+
+            PushUndo(false);
+            var total = 0;
+            foreach (var issue in targets)
+            {
+                total += RenameBaseTypeValues(issue.Rule!, issue.QuickFixFrom!, issue.QuickFixTo!);
+            }
+
+            if (total == 0)
+            {
+                StatusMessage = "当前没有需要替换的旧名称。";
+                return;
+            }
+
+            AfterQuickFixApplied($"已一键替换全部改名项（共替换 {total} 处旧名值，一次 Ctrl+Z 可全部撤销）", targets[0].Rule);
+        }
+
+        private int RenameBaseTypeValues(FilterRule rule, string fromEn, string toEn)
+        {
+            var replaced = 0;
+            foreach (var condition in rule.FindConditions("BaseType").ToList())
+            {
+                for (var i = 0; i < condition.Values.Count; i++)
+                {
+                    if (!condition.Values[i].Equals(fromEn, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    replaced++;
+                    // 若该行已经含有新名（其它位置），直接移除旧值而不产生重复标签。
+                    if (condition.Values.Where((_, idx) => idx != i).Any(v => v.Equals(toEn, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        condition.Values.RemoveAt(i);
+                        i--;
+                    }
+                    else
+                    {
+                        condition.Values[i] = toEn;
+                    }
+                }
+
+                rule.MarkModified();
+            }
+
+            return replaced;
+        }
+
+        private void AfterQuickFixApplied(string message, FilterRule? preferredRule)
+        {
+            SyncDirtyState();
+            RebuildEntries(preferredModel: preferredRule);
+            RebuildPreview();
+            Validate();
+            StatusMessage = message;
+            RaiseCommandStates();
         }
 
         // ==================== 批量复制外观 ====================
@@ -1051,12 +1407,15 @@ namespace Poe2FilterEditor.ViewModels
             }
 
             _undo.Add(text);
+            _undoPaths.Add(_document.FilePath);
             if (_undo.Count > 60)
             {
                 _undo.RemoveAt(0);
+                _undoPaths.RemoveAt(0);
             }
 
             _redo.Clear();
+            _redoPaths.Clear();
             if (coalesce)
             {
                 _coalesceRule = SelectedRule?.Model;
@@ -1082,9 +1441,16 @@ namespace Poe2FilterEditor.ViewModels
             _coalesceUndoTimer.Stop();
             _coalesceRule = null;
             _redo.Add(FilterWriter.Write(_document, false));
+            _redoPaths.Add(_document.FilePath);
             var text = _undo[^1];
+            var filePath = _undoPaths.Count == _undo.Count ? _undoPaths[^1] : _document.FilePath;
             _undo.RemoveAt(_undo.Count - 1);
-            ApplyText(text);
+            if (_undoPaths.Count == _undo.Count + 1)
+            {
+                _undoPaths.RemoveAt(_undoPaths.Count - 1);
+            }
+
+            ApplyText(text, filePath);
             StatusMessage = "已撤销";
         }
 
@@ -1099,22 +1465,31 @@ namespace Poe2FilterEditor.ViewModels
             _coalesceUndoTimer.Stop();
             _coalesceRule = null;
             _undo.Add(FilterWriter.Write(_document, false));
+            _undoPaths.Add(_document.FilePath);
             var text = _redo[^1];
+            var filePath = _redoPaths.Count == _redo.Count ? _redoPaths[^1] : _document.FilePath;
             _redo.RemoveAt(_redo.Count - 1);
-            ApplyText(text);
+            if (_redoPaths.Count == _redo.Count + 1)
+            {
+                _redoPaths.RemoveAt(_redoPaths.Count - 1);
+            }
+
+            ApplyText(text, filePath);
             StatusMessage = "已重做";
         }
 
-        private void ApplyText(string text)
+        private void ApplyText(string text, string? filePath)
         {
             var selectedOrdinal = SelectedRule != null ? _document.Rules.ToList().IndexOf(SelectedRule.Model) : -1;
-            var document = FilterParser.Parse(text, _document.FilePath);
+            var document = FilterParser.Parse(text, filePath);
             document.HasBom = _document.HasBom;
             document.Encoding = _document.Encoding;
             document.NewLine = _document.NewLine;
             document.IsDirty = !string.Equals(text, _savedText, StringComparison.Ordinal);
             _document = document;
 
+            _lastSyncedDiskHash = SafeDiskHash(filePath);
+            RestartFileWatcher();
             RebuildEntries(selectedOrdinal >= 0 ? selectedOrdinal : null);
             RebuildPreview();
             Validate();
@@ -1123,8 +1498,11 @@ namespace Poe2FilterEditor.ViewModels
                 RefreshAppearanceTargets();
             }
 
-            RaisePropertyChanged(nameof(CanUndo), nameof(CanRedo), nameof(IsDirty), nameof(WindowTitle), nameof(StatusText));
+            RaisePropertyChanged(nameof(CanUndo), nameof(CanRedo), nameof(IsDirty), nameof(WindowTitle), nameof(StatusText),
+                nameof(FilePathText), nameof(FilePathShortText), nameof(FileName), nameof(OpenFilterFolderCommand));
             RaiseCommandStates();
+            (ReloadCommand as RelayCommand)?.RaiseCanExecuteChanged();
+            (OpenFilterFolderCommand as RelayCommand)?.RaiseCanExecuteChanged();
         }
 
         private void CopyPreview()
@@ -1147,7 +1525,8 @@ namespace Poe2FilterEditor.ViewModels
                          DuplicateRuleCommand, DeleteRuleCommand, MoveUpCommand, MoveDownCommand,
                          MoveToTopCommand, MoveToBottomCommand, ToggleDisableCommand, ToggleShowCommand,
                          UndoCommand, RedoCommand, ReloadCommand, OpenFilterFolderCommand,
-                         AddCustomConditionCommand, ApplyAppearanceCommand
+                         AddCustomConditionCommand, ApplyAppearanceCommand, RenameAllFixesCommand,
+                         BatchShowCommand, BatchHideCommand
                      })
             {
                 (command as RelayCommand)?.RaiseCanExecuteChanged();

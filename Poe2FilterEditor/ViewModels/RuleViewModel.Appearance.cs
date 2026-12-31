@@ -30,13 +30,13 @@ namespace Poe2FilterEditor.ViewModels
 
         public bool HasFontSize => Model.HasAction("SetFontSize");
 
-        public bool HasEffect => Model.HasAction("PlayEffect");
+        public bool HasEffect => Model.GetAction("PlayEffect") is { } effect && !FilterCatalog.IsNone(effect.ArgAt(0));
 
-        public bool HasMinimap => Model.HasAction("MinimapIcon");
+        public bool HasMinimap => Model.GetAction("MinimapIcon") is { } icon && icon.ArgAt(0) != "-1";
 
         public bool HasCustomSound => Model.HasAction("CustomAlertSound") || Model.HasAction("CustomAlertSoundOptional");
 
-        public bool HasSound => HasCustomSound || HasBuiltinSound;
+        public bool HasSound => HasCustomSound || HasBuiltinSound || HasPositionalSound;
 
         public FilterColor BorderColor
         {
@@ -176,13 +176,14 @@ namespace Poe2FilterEditor.ViewModels
                 var action = Model.GetOrCreateAction("PlayEffect");
                 action.Args.Clear();
                 action.Args.Add(value);
-                if (EffectTemp)
+                // PlayEffect None 是关闭值，不附加 Temp。
+                if (EffectTemp && !FilterCatalog.IsNone(value))
                 {
                     action.Args.Add("Temp");
                 }
 
                 Model.MarkModified();
-                RaisePropertyChanged(nameof(EffectColor), nameof(HasEffect), nameof(EffectColorBrush));
+                RaisePropertyChanged(nameof(EffectColor), nameof(HasEffect), nameof(EffectColorBrush), nameof(EffectTemp));
                 OnChanged();
             }
         }
@@ -200,7 +201,7 @@ namespace Poe2FilterEditor.ViewModels
 
                 BeforeEdit?.Invoke(false);
                 action.Args.RemoveAll(a => a.Equals("Temp", StringComparison.OrdinalIgnoreCase));
-                if (value)
+                if (value && !FilterCatalog.IsNone(action.ArgAt(0)))
                 {
                     action.Args.Add("Temp");
                 }
@@ -228,13 +229,13 @@ namespace Poe2FilterEditor.ViewModels
 
         public string MinimapColorValue
         {
-            get => Model.GetAction("MinimapIcon")?.ArgAt(1) ?? "Red";
+            get => Model.GetAction("MinimapIcon") is { Args.Count: >= 2 } icon ? icon.ArgAt(1) : "Red";
             set => WriteMinimap(MinimapSize, value, MinimapShapeValue);
         }
 
         public string MinimapShapeValue
         {
-            get => Model.GetAction("MinimapIcon")?.ArgAt(2) ?? "Circle";
+            get => Model.GetAction("MinimapIcon") is { Args.Count: >= 3 } icon ? icon.ArgAt(2) : "Circle";
             set => WriteMinimap(MinimapSize, MinimapColorValue, value);
         }
 
@@ -244,16 +245,21 @@ namespace Poe2FilterEditor.ViewModels
             var action = Model.GetOrCreateAction("MinimapIcon");
             action.Args.Clear();
             action.Args.Add(string.IsNullOrEmpty(size) ? "0" : size);
-            action.Args.Add(string.IsNullOrEmpty(color) ? "Red" : color);
-            action.Args.Add(string.IsNullOrEmpty(shape) ? "Circle" : shape);
+            // 官方关闭写法是单参数 MinimapIcon -1。
+            if (size != "-1")
+            {
+                action.Args.Add(string.IsNullOrEmpty(color) ? "Red" : color);
+                action.Args.Add(string.IsNullOrEmpty(shape) ? "Circle" : shape);
+            }
+
             Model.MarkModified();
             RaisePropertyChanged(nameof(MinimapSize), nameof(MinimapColorValue), nameof(MinimapShapeValue),
                 nameof(HasMinimap), nameof(CanEditMinimap), nameof(MinimapColorBrush));
             OnChanged();
         }
 
-        /// <summary>没有选图标大小时，颜色/形状下拉不可编辑，避免误建 MinimapIcon。</summary>
-        public bool CanEditMinimap => !string.IsNullOrEmpty(MinimapSize);
+        /// <summary>没有选图标大小或处于 -1 关闭状态时，颜色/形状下拉不可编辑，避免误建 MinimapIcon。</summary>
+        public bool CanEditMinimap => !string.IsNullOrEmpty(MinimapSize) && MinimapSize != "-1";
 
         // ==================== 音效 ====================
 
@@ -300,14 +306,34 @@ namespace Poe2FilterEditor.ViewModels
                 var notes = new List<string>();
                 if (!string.IsNullOrWhiteSpace(SoundPath))
                 {
-                    notes.Add(SoundService.Exists(SoundPath, FilterFilePath, SoundRootDirectory)
-                        ? "已找到本地音效文件。"
-                        : "本地未找到该自定义音效文件（若音频在游戏目录内仍能播放，请确保路径与目录结构一致）。");
+                    var paths = SoundService.SplitPaths(SoundPath);
+                    var missing = SoundService.FindMissingPaths(SoundPath, FilterFilePath, SoundRootDirectory);
+                    if (FilterCatalog.IsNone(SoundPath))
+                    {
+                        notes.Add("自定义音效设为关闭（None）。");
+                    }
+                    else if (missing.Count == 0 && paths.Length > 1)
+                    {
+                        notes.Add($"已找到全部 {paths.Length} 个本地音效文件（游戏内随机播放）。");
+                    }
+                    else if (missing.Count == 0)
+                    {
+                        notes.Add("已找到本地音效文件。");
+                    }
+                    else
+                    {
+                        notes.Add($"本地有 {missing.Count} 个自定义音效文件未找到（若音频在游戏目录内仍能播放，请确保路径与目录结构一致）。");
+                    }
                 }
 
                 if (HasBuiltinSound)
                 {
                     notes.Add($"已设置游戏内置提示音（ID {Model.GetAction("PlayAlertSound")?.ArgAt(0)}，音量 {BuiltinSoundVolume}），内置音效请进游戏试听。");
+                }
+
+                if (HasPositionalSound)
+                {
+                    notes.Add("已设置位置内置提示音（PlayAlertSoundPositional），详情见条件页其他动作或文本预览。");
                 }
 
                 if (DisableDropSoundEnabled)
@@ -328,9 +354,11 @@ namespace Poe2FilterEditor.ViewModels
             return SoundService.SuggestPath(name);
         }
 
+        public bool HasPositionalSound => Model.HasAction("PlayAlertSoundPositional");
+
         public bool HasBuiltinSound
         {
-            get => Model.HasAction("PlayAlertSound");
+            get => Model.GetAction("PlayAlertSound") is { } action && !FilterCatalog.IsNone(action.ArgAt(0));
             set
             {
                 if (HasBuiltinSound == value)
@@ -342,7 +370,7 @@ namespace Poe2FilterEditor.ViewModels
                 if (value)
                 {
                     var action = Model.GetOrCreateAction("PlayAlertSound");
-                    if (string.IsNullOrWhiteSpace(action.ArgAt(0)))
+                    if (string.IsNullOrWhiteSpace(action.ArgAt(0)) || FilterCatalog.IsNone(action.ArgAt(0)))
                     {
                         action.Args.Clear();
                         action.Args.Add("1");
@@ -556,6 +584,7 @@ namespace Poe2FilterEditor.ViewModels
             Model.RemoveAction("CustomAlertSound");
             Model.RemoveAction("CustomAlertSoundOptional");
             Model.RemoveAction("PlayAlertSound");
+            Model.RemoveAction("PlayAlertSoundPositional");
             Model.MarkModified();
             _builtinSoundIdDraft = null;
             _hasBuiltinSoundIdError = false;
@@ -589,16 +618,17 @@ namespace Poe2FilterEditor.ViewModels
             _hasBuiltinSoundVolumeError = false;
             RaisePropertyChanged(nameof(HasBorderColor), nameof(HasBackgroundColor), nameof(HasTextColor),
                 nameof(HasFontSize), nameof(HasEffect), nameof(HasMinimap), nameof(HasSound), nameof(HasCustomSound),
+                nameof(HasPositionalSound), nameof(HasBuiltinSound),
                 nameof(CanEditMinimap), nameof(BorderColor), nameof(BorderColorBrush), nameof(BackgroundColor),
                 nameof(BackgroundColorBrush), nameof(TextColor), nameof(TextColorBrush), nameof(FontSizeText),
                 nameof(BorderColorHex), nameof(BackgroundColorHex), nameof(TextColorHex),
-                nameof(EffectColor), nameof(MinimapSize), nameof(MinimapColorValue), nameof(MinimapShapeValue),
+                nameof(EffectColor), nameof(EffectTemp), nameof(MinimapSize), nameof(MinimapColorValue), nameof(MinimapShapeValue),
                 nameof(SoundPath), nameof(VolumeText), nameof(SoundStatus), nameof(PreviewBorderBrush),
                 nameof(PreviewBackgroundBrush), nameof(PreviewTextBrush), nameof(PreviewFontSize),
                 nameof(PreviewGroundText), nameof(EffectColorBrush), nameof(MinimapColorBrush),
                 nameof(DisableDropSoundEnabled), nameof(HasSoundIndicator),
                 nameof(HasFontSizeError), nameof(VolumeHasError), nameof(BuiltinSoundVolume),
-                nameof(HasBuiltinSoundVolumeError), nameof(HasInvalidEditorInput));
+                nameof(HasBuiltinSoundVolumeError), nameof(HasBuiltinSoundIdError), nameof(HasInvalidEditorInput));
         }
 
         private void NotifyPreviewChanged()
@@ -606,30 +636,36 @@ namespace Poe2FilterEditor.ViewModels
             RaisePropertyChanged(nameof(PreviewGroundText));
         }
 
+        /// <summary>官方默认透明度：SetBackgroundColor 缺省为 240，边框与文字缺省为 255。</summary>
+        public static byte DefaultAlphaForColorAction(string keyword) =>
+            keyword.Equals("SetBackgroundColor", StringComparison.OrdinalIgnoreCase) ? (byte)240 : (byte)255;
+
         private FilterColor ReadColor(string keyword)
         {
+            var defaultAlpha = DefaultAlphaForColorAction(keyword);
             var action = Model.GetAction(keyword);
             if (action == null)
             {
-                return keyword == "SetTextColor" ? FilterColor.White : new FilterColor(200, 200, 200, 255);
+                return keyword == "SetTextColor" ? FilterColor.White : new FilterColor(200, 200, 200, defaultAlpha);
             }
 
-            // 透明度可省略（官方缺省 255）：不能把缺参的空串传给 Parse 得到 Alpha=0。
-            var alpha = action.Args.Count >= 4 ? action.ArgAt(3) : "255";
+            // 透明度可省略（背景官方缺省 240，其它 255）：不能把缺参的空串传给 Parse 得到 Alpha=0。
+            var alpha = action.Args.Count >= 4 ? action.ArgAt(3) : defaultAlpha.ToString();
             return FilterColor.Parse(action.ArgAt(0), action.ArgAt(1), action.ArgAt(2), alpha);
         }
 
         private void WriteColor(string keyword, FilterColor color)
         {
             BeforeEdit?.Invoke(false);
+            var defaultAlpha = DefaultAlphaForColorAction(keyword);
             var action = Model.GetOrCreateAction(keyword);
             var hadThreeArgs = action.Args.Count == 3;
             action.Args.Clear();
             action.Args.Add(color.R.ToString());
             action.Args.Add(color.G.ToString());
             action.Args.Add(color.B.ToString());
-            // 原本 3 参且透明度仍为默认 255 时保持简洁 3 参写法；用户改过透明度则写 4 参。
-            if (!hadThreeArgs || color.A != 255)
+            // 原本 3 参且透明度仍为该颜色默认缺省值时保持 3 参简洁写法；显式 4 参或改过透明度则写 4 参。
+            if (!hadThreeArgs || color.A != defaultAlpha)
             {
                 action.Args.Add(color.A.ToString());
             }

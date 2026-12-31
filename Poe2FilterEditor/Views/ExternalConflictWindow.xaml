@@ -1,0 +1,39 @@
+<Window x:Class="Poe2FilterEditor.Views.ExternalConflictWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="外部文件冲突确认"
+        Width="640"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False"
+        UseLayoutRounding="True">
+    <Border Background="{StaticResource WindowBgBrush}">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <Border Grid.Row="0" Background="{StaticResource HeroGradientBrush}" BorderBrush="{StaticResource LineBrush}"
+                    BorderThickness="0,0,0,1" Padding="20,14">
+                <TextBlock Text="保存前发现外部文件改动" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource GoldLightBrush}" />
+            </Border>
+            <TextBlock x:Name="MessageText" Grid.Row="1" Margin="20,16,20,16" TextWrapping="Wrap" LineHeight="22"
+                       FontSize="12.5" Foreground="{StaticResource TextBrush}" />
+            <StackPanel Grid.Row="2" Margin="20,0,20,16">
+                <Button Content="1. 用我的版本覆盖外部文件" Click="OnOverwrite" Style="{StaticResource PrimaryButton}"
+                        Padding="14,9" MinHeight="38" HorizontalAlignment="Stretch" Margin="0,0,0,8"
+                        ToolTip="以当前编辑器内容覆盖磁盘文件（磁盘旧版仍由 .bak 备份保留）" />
+                <Button Content="2. 重新载入磁盘最新版本" Click="OnReload" Style="{StaticResource BaseButton}"
+                        Padding="14,9" MinHeight="38" HorizontalAlignment="Stretch" Margin="0,0,0,8"
+                        ToolTip="放弃本次保存，载入磁盘最新内容；本地旧内容会保留在撤销栈中，可按 Ctrl+Z 找回" />
+                <Button Content="3. 另存为新文件…" Click="OnSaveAs" Style="{StaticResource BaseButton}"
+                        Padding="14,9" MinHeight="38" HorizontalAlignment="Stretch" Margin="0,0,0,10"
+                        ToolTip="不碰外部改动过的文件，把当前内容另存到新的路径" />
+                <Button Content="取消保存（Esc）" Click="OnCancel" IsCancel="True" Style="{StaticResource CompactButton}"
+                        Padding="14,5" MinHeight="28" HorizontalAlignment="Right" />
+            </StackPanel>
+        </Grid>
+    </Border>
+</Window>

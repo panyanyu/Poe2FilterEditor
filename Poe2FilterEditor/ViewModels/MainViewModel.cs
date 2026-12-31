@@ -17,6 +17,8 @@ namespace Poe2FilterEditor.ViewModels
     {
         private readonly List<string> _undo = new();
         private readonly List<string> _redo = new();
+        private readonly List<string?> _undoPaths = new();
+        private readonly List<string?> _redoPaths = new();
         private readonly DispatcherTimer _refreshTimer;
         private readonly DispatcherTimer _coalesceUndoTimer;
         private readonly DispatcherTimer _settingsCommitTimer;
@@ -67,6 +69,9 @@ namespace Poe2FilterEditor.ViewModels
                 ? (Settings.UserMappingFile ?? SettingsService.DefaultUserMappingFile)
                 : Path.Combine(Path.GetTempPath(), "poe2-vm-isolated-" + Guid.NewGuid().ToString("N") + ".user.json");
             Database = ItemDatabase.Load(AppContext.BaseDirectory, userMappingPath);
+            BaselineStorageDirectory = persistSettings
+                ? SettingsService.BaselinesDirectory
+                : Path.Combine(Path.GetTempPath(), "poe2-vm-baselines", Guid.NewGuid().ToString("N"));
 
             _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
             _refreshTimer.Tick += (_, _) =>
@@ -99,11 +104,15 @@ namespace Poe2FilterEditor.ViewModels
             AddRuleCommand = new RelayCommand(AddRule);
             DuplicateRuleCommand = new RelayCommand(DuplicateRule, () => SelectedRule != null);
             DeleteRuleCommand = new RelayCommand(DeleteRule, () => SelectedRule != null);
-            MoveUpCommand = new RelayCommand(() => MoveRule(-1), () => SelectedRule != null);
-            MoveDownCommand = new RelayCommand(() => MoveRule(1), () => SelectedRule != null);
-            MoveToTopCommand = new RelayCommand(() => MoveRuleToEdge(true), () => SelectedRule != null);
-            MoveToBottomCommand = new RelayCommand(() => MoveRuleToEdge(false), () => SelectedRule != null);
-            ToggleDisableCommand = new RelayCommand(() => SelectedRule?.SetDisabled(!SelectedRule.IsDisabled), () => SelectedRule != null);
+            MoveUpCommand = new RelayCommand(() => MoveRule(-1), CanMoveSelectedSingle);
+            MoveDownCommand = new RelayCommand(() => MoveRule(1), CanMoveSelectedSingle);
+            MoveToTopCommand = new RelayCommand(() => MoveRuleToEdge(true), CanMoveSelectedSingle);
+            MoveToBottomCommand = new RelayCommand(() => MoveRuleToEdge(false), CanMoveSelectedSingle);
+            ToggleDisableCommand = new RelayCommand(ToggleDisableRules, () => SelectedRule != null);
+            BatchShowCommand = new RelayCommand(() => BatchSetShow(true), () => SelectedRule != null);
+            BatchHideCommand = new RelayCommand(() => BatchSetShow(false), () => SelectedRule != null);
+            SyncToGameCommand = new RelayCommand(() => SyncToGameFolder(), () => true);
+            MergeUpstreamCommand = new RelayCommand(() => ShowMergeDialog?.Invoke());
             ToggleShowCommand = new RelayCommand(() => SelectedRule?.SetShow(!SelectedRule.IsShow), () => SelectedRule != null);
             UndoCommand = new RelayCommand(Undo, () => CanUndo);
             RedoCommand = new RelayCommand(Redo, () => CanRedo);
@@ -115,6 +124,7 @@ namespace Poe2FilterEditor.ViewModels
             SelectAllAppearanceTargetsCommand = new RelayCommand(() => SetVisibleAppearanceTargets(true));
             ClearAppearanceTargetsCommand = new RelayCommand(() => SetVisibleAppearanceTargets(false));
             ApplyAppearanceCommand = new RelayCommand(ApplyAppearanceToTargets, () => SelectedRule != null);
+            RenameAllFixesCommand = new RelayCommand(() => ApplyAllRenameQuickFixes(), () => HasRenameQuickFixes);
 
             if (initialDocumentText != null)
             {
@@ -141,6 +151,26 @@ namespace Poe2FilterEditor.ViewModels
 
         /// <summary>由视图注入：在保存/撤销/切换前强制提交 Delay 与 LostFocus 控件的待写回值。</summary>
         public Action? CommitPendingEdits { get; set; }
+
+        /// <summary>由主窗口注入：返回左栏当前多选的规则模型（至少为 SelectedEntry）；未注入时退回当前选中规则。</summary>
+        public Func<IReadOnlyList<FilterRule>>? GetMultiSelectedRules { get; set; }
+
+        /// <summary>由主窗口注入：打开“合并新版上游过滤器”窗口。</summary>
+        public Action? ShowMergeDialog { get; set; }
+
+        /// <summary>由主窗口注入：外部文件与本地修改同时冲突时的三按钮选择；未注入时回退标准 YesNoCancel 消息框。</summary>
+        public Func<string, ExternalSaveDecision>? ExternalSaveDecisionProvider { get; set; }
+
+        /// <summary>测试或自动化可注入的保存路径选择器；为 null 时弹出系统 SaveFileDialog。</summary>
+        public Func<string, string?, string?, string?>? PickSavePathOverride { get; set; }
+
+        public enum ExternalSaveDecision
+        {
+            Cancel,
+            Overwrite,
+            Reload,
+            SaveAs
+        }
 
         public ObservableCollection<PaneEntry> Entries { get; } = new();
 
@@ -175,6 +205,11 @@ namespace Poe2FilterEditor.ViewModels
         public ICommand SelectAllAppearanceTargetsCommand { get; }
         public ICommand ClearAppearanceTargetsCommand { get; }
         public ICommand ApplyAppearanceCommand { get; }
+        public ICommand RenameAllFixesCommand { get; }
+        public ICommand BatchShowCommand { get; }
+        public ICommand BatchHideCommand { get; }
+        public ICommand SyncToGameCommand { get; }
+        public ICommand MergeUpstreamCommand { get; }
 
         private void SaveSettings()
         {
@@ -182,6 +217,15 @@ namespace Poe2FilterEditor.ViewModels
             {
                 SettingsService.Save(Settings);
             }
+        }
+
+        /// <summary>供窗口几何/折叠等直接持久化调用：测试或非持久化 VM 绝不触碰真实 settings.json。</summary>
+        public void SaveWindowSettingsNow() => SaveSettings();
+
+        public void FlushWindowSettings()
+        {
+            FlushSettings();
+            SaveSettings();
         }
 
         public void FlushSettings()
@@ -207,6 +251,22 @@ namespace Poe2FilterEditor.ViewModels
             _refreshTimer.Stop();
             _coalesceUndoTimer.Stop();
             _settingsCommitTimer.Stop();
+            StopFileWatcher();
+
+            if (!_persistSettings)
+            {
+                try
+                {
+                    if (!string.IsNullOrEmpty(BaselineStorageDirectory) && Directory.Exists(BaselineStorageDirectory))
+                    {
+                        Directory.Delete(BaselineStorageDirectory, recursive: true);
+                    }
+                }
+                catch
+                {
+                    // 测试隔离目录清理失败不影响主流程
+                }
+            }
         }
 
         /// <summary>执行文档级动作（保存/撤销/打开/关闭）前调用，提交界面里仍在延迟计时或等待失焦的输入。</summary>
@@ -668,6 +728,7 @@ namespace Poe2FilterEditor.ViewModels
 
                 StatusMessage = $"已打开 {Path.GetFileName(path)}";
                 AfterDocumentReplaced();
+                OnDocumentOpenedForWorkflow(path);
             }
             catch (Exception ex)
             {
@@ -717,6 +778,7 @@ namespace Poe2FilterEditor.ViewModels
             _undo.Clear();
             _redo.Clear();
             AfterDocumentReplaced();
+            OnNewDocumentForWorkflow();
             StatusMessage = "已新建空过滤器：点击左侧「＋ 新增规则」添加草稿（默认停用，不会截胡掉落）";
         }
 
@@ -734,53 +796,70 @@ namespace Poe2FilterEditor.ViewModels
         /// <summary>不弹 SaveFileDialog 直接保存到指定路径（供测试与自动化调用）。</summary>
         public bool SaveToPath(string path) => SaveTo(path, showDialogs: false);
 
+        private string GetDefaultSaveDirectory()
+        {
+            if (!string.IsNullOrWhiteSpace(Settings.LastDirectory) && Directory.Exists(Settings.LastDirectory))
+            {
+                return Settings.LastDirectory!;
+            }
+
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
+        }
+
         public bool SaveAs()
         {
             PrepareForDocumentAction();
-            var dialog = new Microsoft.Win32.SaveFileDialog
-            {
-                Title = "另存为过滤器",
-                Filter = "过滤器文件 (*.filter)|*.filter|所有文件 (*.*)|*.*",
-                FileName = _document.FilePath != null ? Path.GetFileName(_document.FilePath) : "my.filter",
-                AddExtension = true,
-                DefaultExt = ".filter"
-            };
+            var initialDir = GetDefaultSaveDirectory();
+            var suggestedName = _document.FilePath != null ? Path.GetFileName(_document.FilePath) : "my.filter";
+            string? chosenPath;
 
-            if (!string.IsNullOrWhiteSpace(Settings.LastDirectory) && Directory.Exists(Settings.LastDirectory))
+            if (PickSavePathOverride != null)
             {
-                dialog.InitialDirectory = Settings.LastDirectory;
+                chosenPath = PickSavePathOverride("另存为过滤器", initialDir, suggestedName);
+                if (string.IsNullOrWhiteSpace(chosenPath))
+                {
+                    return false;
+                }
+
+                if (!chosenPath.EndsWith(".filter", StringComparison.OrdinalIgnoreCase))
+                {
+                    chosenPath += ".filter";
+                }
+            }
+            else
+            {
+                var dialog = new Microsoft.Win32.SaveFileDialog
+                {
+                    Title = "另存为过滤器",
+                    Filter = "过滤器文件 (*.filter)|*.filter|所有文件 (*.*)|*.*",
+                    FileName = suggestedName,
+                    InitialDirectory = initialDir,
+                    AddExtension = true,
+                    DefaultExt = ".filter"
+                };
+
+                if (dialog.ShowDialog() != true)
+                {
+                    return false;
+                }
+
+                chosenPath = dialog.FileName;
             }
 
-            if (dialog.ShowDialog() != true)
-            {
-                return false;
-            }
-
-            return SaveTo(dialog.FileName, showDialogs: true);
+            return SaveTo(chosenPath, showDialogs: true);
         }
 
         public bool ExportToGameFolder()
         {
             PrepareForDocumentAction();
-            var dialog = new Microsoft.Win32.SaveFileDialog
-            {
-                Title = "导出过滤器到游戏目录",
-                Filter = "过滤器文件 (*.filter)|*.filter",
-                FileName = _document.FileName,
-                AddExtension = true,
-                DefaultExt = ".filter"
-            };
-
             var dir = ResolveGameFilterDirectory();
+            string? chosenPath;
+
             try
             {
                 if (!string.IsNullOrWhiteSpace(dir))
                 {
                     Directory.CreateDirectory(dir);
-                    if (Directory.Exists(dir))
-                    {
-                        dialog.InitialDirectory = dir;
-                    }
                 }
             }
             catch
@@ -788,19 +867,58 @@ namespace Poe2FilterEditor.ViewModels
                 // 目录不可写时交由对话框默认位置
             }
 
-            if (dialog.ShowDialog() != true)
+            if (PickSavePathOverride != null)
+            {
+                chosenPath = PickSavePathOverride("导出过滤器到游戏目录", dir, _document.FileName);
+                if (string.IsNullOrWhiteSpace(chosenPath))
+                {
+                    return false;
+                }
+
+                if (!chosenPath.EndsWith(".filter", StringComparison.OrdinalIgnoreCase))
+                {
+                    chosenPath += ".filter";
+                }
+            }
+            else
+            {
+                var dialog = new Microsoft.Win32.SaveFileDialog
+                {
+                    Title = "导出过滤器到游戏目录",
+                    Filter = "过滤器文件 (*.filter)|*.filter",
+                    FileName = _document.FileName,
+                    AddExtension = true,
+                    DefaultExt = ".filter"
+                };
+                if (System.IO.Directory.Exists(dir))
+                {
+                    dialog.InitialDirectory = dir;
+                }
+
+                if (dialog.ShowDialog() != true)
+                {
+                    return false;
+                }
+
+                chosenPath = dialog.FileName;
+            }
+
+            if (!SaveTo(chosenPath, showDialogs: true))
             {
                 return false;
             }
 
-            if (!SaveTo(dialog.FileName, showDialogs: true))
-            {
-                return false;
-            }
+            var soundResult = SoundService.SyncSoundsToDirectory(
+                _document.Rules, chosenPath, Settings.SoundRootDirectory,
+                Path.GetDirectoryName(chosenPath) ?? dir);
+            GameFilterDirectory = Path.GetDirectoryName(chosenPath) ?? string.Empty;
+            Settings.GameExportTargetPath = chosenPath;
+            SaveSettings();
 
-            GameFilterDirectory = Path.GetDirectoryName(dialog.FileName) ?? string.Empty;
+            var soundSummary = soundResult.ToSummaryText();
             Poe2FilterEditor.Services.UserPromptService.Show(
-                $"已导出到：\n{dialog.FileName}\n\n" +
+                $"已导出到：\n{chosenPath}\n\n" +
+                (string.IsNullOrEmpty(soundSummary) ? string.Empty : $"相对音效同步：{soundSummary}\n\n") +
                 "接下来在 POE2 游戏内生效：\n" +
                 "1. 按 Esc → 选项（Options）→ 界面（UI）\n" +
                 "2. 拉到底部「物品过滤器」下拉框，选中刚保存的文件名\n" +
@@ -809,7 +927,9 @@ namespace Poe2FilterEditor.ViewModels
                 "导出成功 — 游戏内刷新步骤",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
-            StatusMessage = "已导出到游戏目录，按提示在游戏「界面 → 物品过滤器」中选中/重选即可生效";
+            StatusMessage = string.IsNullOrEmpty(soundSummary)
+                ? "已导出到游戏目录，按提示在游戏「界面 → 物品过滤器」中选中/重选即可生效"
+                : $"已导出到游戏目录；{soundSummary}";
             return true;
         }
 
@@ -857,6 +977,12 @@ namespace Poe2FilterEditor.ViewModels
         {
             PrepareForDocumentAction();
             FlushSettings();
+
+            var conflictResult = HandleExternalConflictBeforeSave(path, showDialogs);
+            if (conflictResult.HasValue)
+            {
+                return conflictResult.Value;
+            }
 
             if (showDialogs && Entries.OfType<RuleViewModel>().Any(v => v.HasInvalidEditorInput))
             {
@@ -935,6 +1061,7 @@ namespace Poe2FilterEditor.ViewModels
                     StatusMessage = encodingConverted ? $"已转为 UTF-8 并保存到 {path}" : $"已保存到 {path}";
                 }
 
+                OnDocumentSavedForWorkflow(path);
                 return true;
             }
             catch (Exception ex)

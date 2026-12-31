@@ -35,6 +35,13 @@ namespace Poe2FilterEditor.Models
             new NamedChoice("False", "否")
         };
 
+        public static NamedChoice[] RemoveBoolChoices => new[]
+        {
+            new NamedChoice(string.Empty, "不限（移除该行）"),
+            new NamedChoice("True", "是（True）"),
+            new NamedChoice("False", "否（False）")
+        };
+
         public static NamedChoice[] Operators => new[]
         {
             new NamedChoice(">=", ">="),
@@ -46,14 +53,48 @@ namespace Poe2FilterEditor.Models
             new NamedChoice("<", "<")
         };
 
-        public static NamedChoice[] EffectColors => BuildColors();
+        /// <summary>BaseType / Class 分组常用的比较符。</summary>
+        public static NamedChoice[] ChipOperators => new[]
+        {
+            new NamedChoice("Implicit", "默认"),
+            new NamedChoice("==", "== 精确"),
+            new NamedChoice("!=", "!= 排除")
+        };
+
+        /// <summary>稀有度支持的全部比较符（官方含 Rarity &gt; Magic 区间写法）。</summary>
+        public static NamedChoice[] RarityOperators => new[]
+        {
+            new NamedChoice("Implicit", "默认"),
+            new NamedChoice("==", "== 等于"),
+            new NamedChoice("!=", "!= 不等于"),
+            new NamedChoice(">=", ">="),
+            new NamedChoice("<=", "<="),
+            new NamedChoice(">", ">"),
+            new NamedChoice("<", "<")
+        };
+
+        public static NamedChoice[] EffectColors => BuildEffectColors();
         public static NamedChoice[] IconColors => BuildColors();
         public static NamedChoice[] IconSizes => new[]
         {
             new NamedChoice("0", "0 - 大"),
             new NamedChoice("1", "1 - 中"),
-            new NamedChoice("2", "2 - 小")
+            new NamedChoice("2", "2 - 小"),
+            new NamedChoice("-1", "关闭（-1）")
         };
+
+        private static NamedChoice[] BuildEffectColors()
+        {
+            var baseColors = BuildColors();
+            var result = new NamedChoice[baseColors.Length + 1];
+            for (var i = 0; i < baseColors.Length; i++)
+            {
+                result[i] = baseColors[i];
+            }
+
+            result[^1] = new NamedChoice("None", "关闭光柱（None）", "#5A5A5A");
+            return result;
+        }
 
         public static NamedChoice[] IconShapes
         {

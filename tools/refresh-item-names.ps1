@@ -271,6 +271,7 @@ foreach ($m in $manualItems) {
 
 # 合并随仓库维护的补充种子（传承宝石、技能/辅助宝石、钥匙与低频类别等分类页抓不全的条目）。
 $supplementClasses = @()
+$removedSet = @{}
 $supplementPath = Join-Path $PSScriptRoot 'item-supplements.json'
 if (Test-Path $supplementPath) {
     $supplement = Get-Content -Raw -Encoding UTF8 $supplementPath | ConvertFrom-Json
@@ -283,6 +284,12 @@ if (Test-Path $supplementPath) {
     foreach ($it in $supplement.items) {
         if (-not [string]::IsNullOrWhiteSpace($it.en) -and -not $items.Contains($it.en)) {
             $items[$it.en] = [pscustomobject]@{ en = $it.en; cn = $it.cn; class = $it.class }
+        }
+    }
+    # 官方 Full Release Removed Items 名单：重抓后仍给命中的基底保留 removed 标记。
+    if ($null -ne $supplement.removed) {
+        foreach ($r in $supplement.removed) {
+            if (-not [string]::IsNullOrWhiteSpace($r)) { $removedSet[[string]$r] = $true }
         }
     }
 }
@@ -329,7 +336,11 @@ $payload = [ordered]@{
     version = $dataVersion
     source = "国服译名 + 基底/传奇数据取自 poe2db.tw（与 poe2db.cn / poe2db.us 同源）的 cn/us 页面，$(Get-Date -Format 'yyyy-MM') 抓取"
     classes = @($classes | ForEach-Object { @{ en = [string]$_.en; cn = [string]$_.cn } })
-    items = @($itemsSorted | ForEach-Object { @{ en = [string]$_.en; cn = [string]$_.cn; class = [string]$_.class } })
+    items = @($itemsSorted | ForEach-Object {
+        $row = [ordered]@{ en = [string]$_.en; cn = [string]$_.cn; class = [string]$_.class }
+        if ($removedSet.ContainsKey([string]$_.en)) { $row['removed'] = $true }
+        $row
+    })
     uniques = @($uniquesSorted | ForEach-Object { @{ en = [string]$_.en; cn = [string]$_.cn; base = [string]$_.base; baseCn = [string]$_.baseCn } })
 }
 

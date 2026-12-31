@@ -165,9 +165,17 @@ namespace Poe2FilterEditor.ViewModels
             set => SetDisabled(value);
         }
 
+        /// <summary>物品标签的扁平并集（供预览摘要与兼容调用）；编辑器界面绑定 BaseTypeGroups 分组编辑。</summary>
         public ObservableCollection<ItemChipViewModel> ItemChips { get; } = new();
 
+        /// <summary>类别标签的扁平并集；编辑器界面绑定 ClassGroups 分组编辑。</summary>
         public ObservableCollection<ItemChipViewModel> ClassChips { get; } = new();
+
+        public ObservableCollection<RarityGroupViewModel> RarityGroups { get; } = new();
+
+        public ObservableCollection<ConditionChipGroupViewModel> BaseTypeGroups { get; } = new();
+
+        public ObservableCollection<ConditionChipGroupViewModel> ClassGroups { get; } = new();
 
         public ObservableCollection<NumericConditionViewModel> Numerics { get; } = new();
 
@@ -175,9 +183,14 @@ namespace Poe2FilterEditor.ViewModels
 
         public ObservableCollection<string> OtherConditions { get; } = new();
 
+        public ObservableCollection<OtherConditionItemViewModel> OtherConditionItems { get; } = new();
+
         public ObservableCollection<ExtraLineItemViewModel> ExtraLineItems { get; } = new();
 
+        /// <summary>兼容旧代码的字符串摘要（含 Continue）；界面绑定 OtherActionItems 与 ContinueEnabled。</summary>
         public ObservableCollection<string> OtherActions { get; } = new();
+
+        public ObservableCollection<OtherActionItemViewModel> OtherActionItems { get; } = new();
 
         public bool HasItemChips => ItemChips.Count > 0;
 
@@ -227,10 +240,10 @@ namespace Poe2FilterEditor.ViewModels
                     parts.Add(ClassChips.Count > 1 ? $"{ClassChips[0].Display} 等类" : ClassChips[0].Display);
                 }
 
-                var rarity = Model.FindCondition("Rarity")?.FirstValue;
-                if (!string.IsNullOrEmpty(rarity))
+                var raritySummary = BuildRaritySummary();
+                if (!string.IsNullOrEmpty(raritySummary))
                 {
-                    parts.Add(FilterCatalog.RarityToChinese(rarity!));
+                    parts.Add(raritySummary);
                 }
 
                 foreach (var n in Numerics.Where(n => n.IsEnabled && !n.HasError))
@@ -393,29 +406,131 @@ namespace Poe2FilterEditor.ViewModels
 
         // ==================== 稀有度 ====================
 
+        /// <summary>兼容旧代码的单值访问器；界面使用 RarityGroups 多选标签，不再绑定此属性。</summary>
         public string RarityValue
         {
             get => Model.FindCondition("Rarity")?.FirstValue ?? string.Empty;
             set
             {
-                if (RarityValue == (value ?? string.Empty))
+                var target = value ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(target))
+                {
+                    if (Model.FindCondition("Rarity") == null)
+                    {
+                        return;
+                    }
+
+                    BeforeEdit?.Invoke(false);
+                    Model.RemoveCondition("Rarity");
+                    RefreshConditionUi();
+                    return;
+                }
+
+                if (Model.FindConditions("Rarity").Count() <= 1 && RarityValue == target)
                 {
                     return;
                 }
 
                 BeforeEdit?.Invoke(false);
-                Model.SetConditionValue("Rarity", value);
-                RaisePropertyChanged(nameof(RarityValue), nameof(Subline), nameof(UniqueHitSummary),
-                    nameof(HasUniqueHits), nameof(CardToolTip));
-                OnChanged();
+                var existing = Model.FindCondition("Rarity");
+                if (existing == null)
+                {
+                    var created = new FilterCondition("Rarity", CompareOp.Implicit);
+                    created.Values.Add(target);
+                    Model.AddCondition(created);
+                }
+                else
+                {
+                    existing.Op = CompareOp.Implicit;
+                    existing.Values.Clear();
+                    existing.Values.Add(target);
+                    foreach (var extra in Model.FindConditions("Rarity").Skip(1).ToList())
+                    {
+                        Model.RemoveConditionInstance(extra);
+                    }
+
+                    Model.MarkModified();
+                }
+
+                RefreshConditionUi();
             }
         }
 
         public IReadOnlyList<NamedChoice> RarityChoices => NamedChoice.Rarities;
 
+        internal void ApplyRarityGroup(RarityGroupViewModel group, IReadOnlyList<string> values, string operatorValue, bool pushUndo)
+        {
+            if (_updating)
+            {
+                return;
+            }
+
+            if (pushUndo)
+            {
+                BeforeEdit?.Invoke(false);
+            }
+
+            var op = FilterCondition.FromOperatorValue(operatorValue);
+            var list = values.Where(v => !string.IsNullOrWhiteSpace(v)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var liveLines = group.Lines.Where(l => Model.Conditions.Contains(l)).ToList();
+
+            if (list.Count == 0)
+            {
+                // 只移除本组的行；若还有其它比较符的 Rarity 行会完整保留。
+                foreach (var line in liveLines)
+                {
+                    Model.RemoveConditionInstance(line);
+                }
+            }
+            else if (liveLines.Count == 0)
+            {
+                var created = new FilterCondition("Rarity", op);
+                created.Values.AddRange(list);
+                Model.AddCondition(created);
+            }
+            else
+            {
+                liveLines[0].Op = op;
+                liveLines[0].Values.Clear();
+                liveLines[0].Values.AddRange(list);
+                foreach (var extra in liveLines.Skip(1).ToList())
+                {
+                    Model.RemoveConditionInstance(extra);
+                }
+
+                Model.MarkModified();
+            }
+
+            RefreshConditionUi();
+        }
+
+        private string BuildRaritySummary()
+        {
+            var conditions = Model.FindConditions("Rarity").ToList();
+            if (conditions.Count == 0)
+            {
+                return string.Empty;
+            }
+
+            return string.Join(" & ", conditions.Select(c =>
+            {
+                var valuesText = string.Join("+", c.Values.Select(FilterCatalog.RarityToChinese));
+                var prefix = c.Op switch
+                {
+                    CompareOp.NotEqual => "非",
+                    CompareOp.GreaterOrEqual => "≥",
+                    CompareOp.LessOrEqual => "≤",
+                    CompareOp.Greater => ">",
+                    CompareOp.Less => "<",
+                    _ => string.Empty
+                };
+                return prefix + valuesText;
+            }));
+        }
+
         // ==================== 物品 / 类别 ====================
 
-        /// <summary>BaseType 是否精确匹配（==）；只影响新建 BaseType 或 Implicit/Equal 切换，绝不覆盖 != 等比较符。</summary>
+        /// <summary>BaseType 是否精确匹配（==）；兼容旧调用。分组界面使用各组独立的 Operator 下拉。</summary>
         public bool BaseTypeExact
         {
             get => _preferredBaseTypeExact;
@@ -446,8 +561,7 @@ namespace Poe2FilterEditor.ViewModels
                     Model.MarkModified();
                 }
 
-                RaisePropertyChanged(nameof(BaseTypeExact), nameof(BaseTypeMatchHint), nameof(Subline), nameof(CardToolTip));
-                OnChanged();
+                RefreshConditionUi();
             }
         }
 
@@ -459,212 +573,275 @@ namespace Poe2FilterEditor.ViewModels
             get
             {
                 var bases = Model.FindConditions("BaseType").ToList();
+                if (bases.Count == 0)
+                {
+                    return "尚未设置物品名称：可在下方选择各组的比较符后添加物品。";
+                }
+
                 if (bases.Any(c => c.Op == CompareOp.NotEqual))
                 {
-                    return "当前含 != 排除匹配：增删物品标签会保留 != 比较符；精确/包含开关已锁定以防误改排除语义。";
+                    return "含 != 排除组：排除组与精确/包含组分开显示，增删某组标签会保留 != 比较符且不串改其它组。";
                 }
 
                 if (bases.Any(c => c.Op is not (CompareOp.Implicit or CompareOp.Equal)))
                 {
-                    return "当前含特殊比较符：增删标签保留原比较符；精确/包含开关已锁定。";
+                    return "含特殊比较符分组：每组标签独立增删并保留原比较符。";
                 }
 
-                return _preferredBaseTypeExact
-                    ? "精确匹配 ==：只命中完整名称一致的基底（推荐，避免误匹配）"
-                    : "包含匹配（无 ==）：基底名只要包含该字符串就会命中";
+                return "精确组（==）与包含组（默认）分开显示；用各组左侧下拉可切换该组比较符。";
             }
         }
 
-        private List<string> GetAllConditionValues(string keyword) =>
-            Model.FindConditions(keyword)
-                .SelectMany(c => c.Values)
-                .Where(v => !string.IsNullOrWhiteSpace(v))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-        public int AddItems(IEnumerable<ItemEntry> entries)
+        internal void NotifyVirtualGroupOperatorChanged(ConditionChipGroupViewModel group)
         {
-            var values = GetAllConditionValues("BaseType");
-            var before = values.Count;
-            foreach (var entry in entries)
+            if (group.Keyword == "BaseType" && group.Op is CompareOp.Implicit or CompareOp.Equal)
             {
-                if (!string.IsNullOrWhiteSpace(entry.NameEn)
-                    && values.All(v => !v.Equals(entry.NameEn, StringComparison.OrdinalIgnoreCase)))
-                {
-                    values.Add(entry.NameEn);
-                }
+                _preferredBaseTypeExact = group.Op == CompareOp.Equal;
+                RaisePropertyChanged(nameof(BaseTypeExact));
             }
-
-            var added = values.Count - before;
-            if (added == 0)
-            {
-                return 0;
-            }
-
-            var hadBaseType = Model.FindCondition("BaseType") != null;
-            BeforeEdit?.Invoke(false);
-            Model.SetConditionValues("BaseType", values);
-            if (!hadBaseType && Model.FindCondition("BaseType") is { } newCond)
-            {
-                newCond.Op = _preferredBaseTypeExact ? CompareOp.Equal : CompareOp.Implicit;
-            }
-
-            Model.MarkModified();
-            RebuildChips();
-            OnChanged();
-            return added;
         }
 
-        public void ReplaceItems(IEnumerable<string> itemNamesEn)
+        internal void ApplyChipGroupValues(ConditionChipGroupViewModel group, IEnumerable<string> values, string operatorValue, bool pushUndo)
         {
-            var values = itemNamesEn.Where(v => !string.IsNullOrWhiteSpace(v))
-                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            var hadBaseType = Model.FindCondition("BaseType") != null;
-            BeforeEdit?.Invoke(false);
-            Model.SetConditionValues("BaseType", values);
-            if (!hadBaseType && values.Count > 0 && Model.FindCondition("BaseType") is { } newCond)
-            {
-                newCond.Op = _preferredBaseTypeExact ? CompareOp.Equal : CompareOp.Implicit;
-            }
-
-            Model.MarkModified();
-            RebuildChips();
-            OnChanged();
-        }
-
-        public void RemoveItem(string nameEn)
-        {
-            var all = GetAllConditionValues("BaseType");
-            var values = all.Where(v => !v.Equals(nameEn, StringComparison.OrdinalIgnoreCase)).ToList();
-            if (values.Count == all.Count)
+            if (_updating)
             {
                 return;
             }
 
-            BeforeEdit?.Invoke(false);
-            Model.SetConditionValues("BaseType", values);
-            Model.MarkModified();
-            RebuildChips();
-            OnChanged();
-        }
-
-        public int AddClasses(IEnumerable<string> classNames)
-        {
-            var values = GetAllConditionValues("Class");
-            var before = values.Count;
-            foreach (var name in classNames)
+            if (pushUndo)
             {
-                if (!string.IsNullOrWhiteSpace(name)
-                    && values.All(v => !v.Equals(name, StringComparison.OrdinalIgnoreCase)))
-                {
-                    values.Add(name);
-                }
+                BeforeEdit?.Invoke(false);
             }
 
-            var added = values.Count - before;
-            if (added == 0)
-            {
-                return 0;
-            }
+            var op = FilterCondition.FromOperatorValue(operatorValue);
+            var list = values.Where(v => !string.IsNullOrWhiteSpace(v)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var liveLines = group.Lines.Where(l => Model.Conditions.Contains(l)).ToList();
 
-            BeforeEdit?.Invoke(false);
-            Model.SetConditionValues("Class", values);
-            Model.MarkModified();
-            RebuildChips();
-            OnChanged();
-            return added;
-        }
-
-        public void ReplaceClasses(IEnumerable<string> classNames)
-        {
-            BeforeEdit?.Invoke(false);
-            Model.SetConditionValues("Class", classNames);
-            Model.MarkModified();
-            RebuildChips();
-            OnChanged();
-        }
-
-        public void RemoveClass(string nameEn)
-        {
-            var all = GetAllConditionValues("Class");
-            var values = all.Where(v => !v.Equals(nameEn, StringComparison.OrdinalIgnoreCase)).ToList();
-            if (values.Count == all.Count)
-            {
-                return;
-            }
-
-            BeforeEdit?.Invoke(false);
-            Model.SetConditionValues("Class", values);
-            Model.MarkModified();
-            RebuildChips();
-            OnChanged();
-        }
-
-        public void AddUniques(IEnumerable<UniqueEntry> uniques)
-        {
-            var list = uniques.ToList();
             if (list.Count == 0)
             {
+                foreach (var line in liveLines)
+                {
+                    Model.RemoveConditionInstance(line);
+                }
+            }
+            else if (liveLines.Count == 0)
+            {
+                var created = new FilterCondition(group.Keyword, op);
+                created.Values.AddRange(list);
+                Model.AddCondition(created);
+            }
+            else
+            {
+                // 只改本组对应的条件实例（保持原位、行尾注释与比较符），其它比较符的行绝不动。
+                liveLines[0].Op = op;
+                liveLines[0].Values.Clear();
+                liveLines[0].Values.AddRange(list);
+                foreach (var extra in liveLines.Skip(1).ToList())
+                {
+                    Model.RemoveConditionInstance(extra);
+                }
+
+                Model.MarkModified();
+            }
+
+            if (group.Keyword == "BaseType" && op is CompareOp.Implicit or CompareOp.Equal)
+            {
+                _preferredBaseTypeExact = op == CompareOp.Equal;
+            }
+
+            RefreshConditionUi();
+        }
+
+        private ConditionChipGroupViewModel? ResolveTargetGroup(string keyword)
+        {
+            var groups = keyword == "BaseType" ? BaseTypeGroups : ClassGroups;
+            var real = groups.Where(g => g.Lines.Count > 0).ToList();
+            if (real.Count == 0)
+            {
+                // 虚拟空组承载下一次添加。
+                return groups.FirstOrDefault();
+            }
+
+            // 单组（即使是 !=）沿用该组算符；多组时默认写入正向组，不污染排除组。
+            return real.FirstOrDefault(g => g.Op is CompareOp.Implicit or CompareOp.Equal) ?? real[0];
+        }
+
+        private int AddToPreferredGroup(string keyword, IEnumerable<string> values)
+        {
+            var target = ResolveTargetGroup(keyword);
+            return target?.AddValues(values) ?? 0;
+        }
+
+        private void RemoveValuesFromKeyword(string keyword, string valueToRemove)
+        {
+            var groups = (keyword == "BaseType" ? BaseTypeGroups : ClassGroups)
+                .Where(g => g.Lines.Count > 0 && g.Values.Contains(valueToRemove, StringComparer.OrdinalIgnoreCase))
+                .ToList();
+            if (groups.Count == 0)
+            {
                 return;
             }
 
-            var bases = list.Select(u => u.BaseEn)
-                .Where(b => !string.IsNullOrWhiteSpace(b))
+            BeforeEdit?.Invoke(false);
+            foreach (var group in groups)
+            {
+                var remaining = group.Values
+                    .Where(v => !v.Equals(valueToRemove, StringComparison.OrdinalIgnoreCase)).ToList();
+                var liveLines = group.Lines.Where(l => Model.Conditions.Contains(l)).ToList();
+                if (remaining.Count == 0)
+                {
+                    foreach (var line in liveLines)
+                    {
+                        Model.RemoveConditionInstance(line);
+                    }
+                }
+                else if (liveLines.Count > 0)
+                {
+                    liveLines[0].Values.Clear();
+                    liveLines[0].Values.AddRange(remaining);
+                    foreach (var extra in liveLines.Skip(1).ToList())
+                    {
+                        Model.RemoveConditionInstance(extra);
+                    }
+
+                    Model.MarkModified();
+                }
+            }
+
+            RefreshConditionUi();
+        }
+
+        private void RefreshConditionUi()
+        {
+            RebuildChips();
+            RebuildOtherConditions();
+            RaisePropertyChanged(nameof(RarityValue), nameof(BaseTypeExact), nameof(CanToggleBaseTypeExact), nameof(BaseTypeMatchHint));
+            OnChanged();
+        }
+
+        public int AddItems(IEnumerable<ItemEntry> entries) =>
+            AddToPreferredGroup("BaseType", entries.Where(e => e != null).Select(e => e.NameEn));
+
+        public void ReplaceItems(IEnumerable<string> itemNamesEn) =>
+            ResolveTargetGroup("BaseType")?.SetValues(itemNamesEn);
+
+        public void RemoveItem(string nameEn) => RemoveValuesFromKeyword("BaseType", nameEn);
+
+        public int AddClasses(IEnumerable<string> classNames) =>
+            AddToPreferredGroup("Class", classNames);
+
+        public void ReplaceClasses(IEnumerable<string> classNames) =>
+            ResolveTargetGroup("Class")?.SetValues(classNames);
+
+        public void RemoveClass(string nameEn) => RemoveValuesFromKeyword("Class", nameEn);
+
+        /// <summary>当前规则是否可以直接原地写入 Rarity Unique（无 Rarity，或已有 Rarity 均为纯 Unique）。</summary>
+        public bool CanAddUniqueToCurrentRule
+        {
+            get
+            {
+                var rarity = Model.FindConditions("Rarity").ToList();
+                return rarity.Count == 0 || rarity.All(c =>
+                    c.Op is CompareOp.Implicit or CompareOp.Equal
+                    && c.Values.Count > 0
+                    && c.Values.All(v => v.Equals("Unique", StringComparison.OrdinalIgnoreCase)));
+            }
+        }
+
+        /// <summary>原地给单条规则追加传奇基底（仅在 CanAddUniqueToCurrentRule 时安全；MainViewModel 对复杂稀有度会新建独立规则）。</summary>
+        public void AddUniques(IEnumerable<UniqueEntry> uniques)
+        {
+            if (!CanAddUniqueToCurrentRule)
+            {
+                return;
+            }
+
+            var bases = uniques
+                .Where(u => u != null && !string.IsNullOrWhiteSpace(u.BaseEn))
+                .Select(u => u.BaseEn)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
-
             if (bases.Count == 0)
             {
                 return;
             }
 
-            var values = GetAllConditionValues("BaseType");
-            var addedBase = false;
-            foreach (var baseName in bases)
-            {
-                if (values.All(v => !v.Equals(baseName, StringComparison.OrdinalIgnoreCase)))
-                {
-                    values.Add(baseName);
-                    addedBase = true;
-                }
-            }
-
-            var rarityChanged = !string.Equals(RarityValue, "Unique", StringComparison.OrdinalIgnoreCase);
-            if (!addedBase && !rarityChanged)
+            var targetBase = Model.FindConditions("BaseType").FirstOrDefault(c => c.Op is CompareOp.Implicit or CompareOp.Equal);
+            var existingBaseValues = targetBase?.Values ?? new List<string>();
+            var basesToAdd = bases.Where(b => existingBaseValues.All(v => !v.Equals(b, StringComparison.OrdinalIgnoreCase))).ToList();
+            var rarityNeeded = Model.FindCondition("Rarity") == null;
+            if (basesToAdd.Count == 0 && !rarityNeeded)
             {
                 return;
             }
 
-            var hadBaseType = Model.FindCondition("BaseType") != null;
             BeforeEdit?.Invoke(false);
-            Model.SetConditionValue("Rarity", "Unique");
-            if (addedBase)
+            if (rarityNeeded)
             {
-                Model.SetConditionValues("BaseType", values);
-                if (!hadBaseType && Model.FindCondition("BaseType") is { } newCond)
+                var rarity = new FilterCondition("Rarity", CompareOp.Implicit);
+                rarity.Values.Add("Unique");
+                Model.AddCondition(rarity);
+            }
+
+            if (basesToAdd.Count > 0)
+            {
+                if (targetBase == null)
                 {
-                    newCond.Op = _preferredBaseTypeExact ? CompareOp.Equal : CompareOp.Implicit;
+                    targetBase = new FilterCondition("BaseType", _preferredBaseTypeExact ? CompareOp.Equal : CompareOp.Implicit);
+                    Model.AddCondition(targetBase);
+                }
+
+                foreach (var baseName in basesToAdd)
+                {
+                    targetBase.Values.Add(baseName);
                 }
             }
 
-            RebuildChips();
-            RaisePropertyChanged(nameof(RarityValue), nameof(Subline), nameof(Headline),
-                nameof(UniqueHitSummary), nameof(HasUniqueHits), nameof(CardToolTip));
-            OnChanged();
+            Model.MarkModified();
+            RefreshConditionUi();
         }
 
         public IReadOnlyList<UniqueEntry> CoveredUniques
         {
             get
             {
-                if (!string.Equals(RarityValue, "Unique", StringComparison.OrdinalIgnoreCase))
+                var rarity = Model.FindConditions("Rarity").ToList();
+                if (rarity.Count == 0 || !rarity.All(RarityConditionAllowsUnique))
                 {
                     return Array.Empty<UniqueEntry>();
                 }
 
-                var bases = GetAllConditionValues("BaseType");
+                var bases = Model.FindConditions("BaseType")
+                    .Where(c => c.Op is CompareOp.Implicit or CompareOp.Equal)
+                    .SelectMany(c => c.Values)
+                    .Where(v => !string.IsNullOrWhiteSpace(v))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
                 return bases.Count == 0 ? Array.Empty<UniqueEntry>() : _database.UniquesForBases(bases);
             }
+        }
+
+        private static bool RarityConditionAllowsUnique(FilterCondition condition) => condition.Op switch
+        {
+            CompareOp.Implicit or CompareOp.Equal => condition.Values.Contains("Unique", StringComparer.OrdinalIgnoreCase),
+            CompareOp.NotEqual => condition.Values.All(v => !v.Equals("Unique", StringComparison.OrdinalIgnoreCase)),
+            CompareOp.GreaterOrEqual => condition.Values.Any(v => RarityRank(v) is >= 0 and <= 3),
+            CompareOp.Greater => condition.Values.Any(v => RarityRank(v) is >= 0 and < 3),
+            CompareOp.LessOrEqual => condition.Values.Any(v => RarityRank(v) == 3),
+            _ => false
+        };
+
+        private static int RarityRank(string value)
+        {
+            for (var i = 0; i < FilterCatalog.Rarities.Length; i++)
+            {
+                if (FilterCatalog.Rarities[i].Equals(value, StringComparison.OrdinalIgnoreCase))
+                {
+                    return i;
+                }
+            }
+
+            return -1;
         }
 
         public bool HasUniqueHits => CoveredUniques.Count > 0;
@@ -687,22 +864,80 @@ namespace Poe2FilterEditor.ViewModels
 
         private void RebuildChips()
         {
-            ItemChips.Clear();
-            foreach (var value in GetAllConditionValues("BaseType"))
+            BaseTypeGroups.Clear();
+            foreach (var group in Model.FindConditions("BaseType").GroupBy(c => c.Op).ToList())
             {
-                ItemChips.Add(new ItemChipViewModel(_database.Lookup(value), ShowChinese));
+                var lines = group.Cast<FilterCondition>().ToList();
+                var values = lines.SelectMany(l => l.Values).Where(v => !string.IsNullOrWhiteSpace(v))
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                BaseTypeGroups.Add(new ConditionChipGroupViewModel(this, "BaseType", group.Key, lines, values,
+                    v => _database.Lookup(v), ShowChinese));
+            }
+
+            if (BaseTypeGroups.Count == 0)
+            {
+                BaseTypeGroups.Add(new ConditionChipGroupViewModel(this, "BaseType",
+                    _preferredBaseTypeExact ? CompareOp.Equal : CompareOp.Implicit,
+                    Array.Empty<FilterCondition>(), Array.Empty<string>(),
+                    v => _database.Lookup(v), ShowChinese));
+            }
+
+            ClassGroups.Clear();
+            foreach (var group in Model.FindConditions("Class").GroupBy(c => c.Op).ToList())
+            {
+                var lines = group.Cast<FilterCondition>().ToList();
+                var values = lines.SelectMany(l => l.Values).Where(v => !string.IsNullOrWhiteSpace(v))
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                ClassGroups.Add(new ConditionChipGroupViewModel(this, "Class", group.Key, lines, values,
+                    v => new ItemEntry(v, _database.ChineseClassName(v), v, _database.ChineseClassName(v)), ShowChinese));
+            }
+
+            if (ClassGroups.Count == 0)
+            {
+                ClassGroups.Add(new ConditionChipGroupViewModel(this, "Class", CompareOp.Implicit,
+                    Array.Empty<FilterCondition>(), Array.Empty<string>(),
+                    v => new ItemEntry(v, _database.ChineseClassName(v), v, _database.ChineseClassName(v)), ShowChinese));
+            }
+
+            RarityGroups.Clear();
+            foreach (var group in Model.FindConditions("Rarity").GroupBy(c => c.Op).ToList())
+            {
+                var lines = group.Cast<FilterCondition>().ToList();
+                var values = lines.SelectMany(l => l.Values).Where(v => !string.IsNullOrWhiteSpace(v))
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                RarityGroups.Add(new RarityGroupViewModel(this, group.Key, lines, values));
+            }
+
+            if (RarityGroups.Count == 0)
+            {
+                RarityGroups.Add(new RarityGroupViewModel(this, CompareOp.Implicit,
+                    Array.Empty<FilterCondition>(), Array.Empty<string>()));
+            }
+
+            ItemChips.Clear();
+            var seenItems = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var chip in BaseTypeGroups.SelectMany(g => g.Chips))
+            {
+                if (seenItems.Add(chip.NameEn))
+                {
+                    ItemChips.Add(chip);
+                }
             }
 
             ClassChips.Clear();
-            foreach (var value in GetAllConditionValues("Class"))
+            var seenClasses = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var chip in ClassGroups.SelectMany(g => g.Chips))
             {
-                var entry = new ItemEntry(value, _database.ChineseClassName(value), value, _database.ChineseClassName(value));
-                ClassChips.Add(new ItemChipViewModel(entry, ShowChinese));
+                if (seenClasses.Add(chip.NameEn))
+                {
+                    ClassChips.Add(chip);
+                }
             }
 
             RaisePropertyChanged(nameof(HasItemChips), nameof(HasClassChips), nameof(Headline), nameof(Subline),
                 nameof(CardToolTip), nameof(UniqueHitSummary), nameof(HasUniqueHits),
-                nameof(BaseTypeExact), nameof(CanToggleBaseTypeExact), nameof(BaseTypeMatchHint));
+                nameof(BaseTypeExact), nameof(CanToggleBaseTypeExact), nameof(BaseTypeMatchHint),
+                nameof(BaseTypeGroups), nameof(ClassGroups), nameof(RarityGroups));
             NotifyPreviewChanged();
         }
 
@@ -715,6 +950,7 @@ namespace Poe2FilterEditor.ViewModels
         private void RebuildOtherConditions()
         {
             OtherConditions.Clear();
+            OtherConditionItems.Clear();
             foreach (var condition in Model.Conditions)
             {
                 if (ManagedKeywords.Contains(condition.Keyword)
@@ -729,6 +965,13 @@ namespace Poe2FilterEditor.ViewModels
                     v.Equals("True", StringComparison.OrdinalIgnoreCase) ? "是" :
                     v.Equals("False", StringComparison.OrdinalIgnoreCase) ? "否" : v));
                 OtherConditions.Add($"{FilterCatalog.ChineseOfCondition(condition.Keyword)}：{op}{values}");
+
+                var isQuickBool = condition.Definition?.Kind == ConditionValueKind.Boolean
+                    && condition.Op == CompareOp.Implicit
+                    && (condition.Values.Count == 0
+                        || (condition.Values.Count == 1 && (condition.FirstValue.Equals("True", StringComparison.OrdinalIgnoreCase)
+                            || condition.FirstValue.Equals("False", StringComparison.OrdinalIgnoreCase))));
+                OtherConditionItems.Add(new OtherConditionItemViewModel(this, condition, isQuickBool));
             }
 
             ExtraLineItems.Clear();
@@ -744,6 +987,7 @@ namespace Poe2FilterEditor.ViewModels
             }
 
             OtherActions.Clear();
+            OtherActionItems.Clear();
             foreach (var action in Model.Actions)
             {
                 if (UiManagedActionKeywords.Contains(action.Keyword))
@@ -756,9 +1000,182 @@ namespace Poe2FilterEditor.ViewModels
                 var hint = action.Definition?.Hint;
                 var text = string.IsNullOrWhiteSpace(args) ? label : $"{label} {args}";
                 OtherActions.Add(string.IsNullOrWhiteSpace(hint) ? text : $"{text} — {hint}");
+
+                // Continue 由属性面板顶部的专用开关控制，不重复出现在实例行列表中。
+                if (!action.Keyword.Equals("Continue", StringComparison.OrdinalIgnoreCase))
+                {
+                    OtherActionItems.Add(new OtherActionItemViewModel(this, action));
+                }
             }
 
-            RaisePropertyChanged(nameof(HasOtherConditions), nameof(HasExtraLines), nameof(HasOtherActions), nameof(Subline));
+            RaisePropertyChanged(nameof(HasOtherConditions), nameof(HasExtraLines), nameof(HasOtherActions),
+                nameof(HasOtherActionItems), nameof(ContinueEnabled), nameof(Subline));
+        }
+
+        public bool HasOtherActionItems => OtherActionItems.Count > 0;
+
+        public bool ContinueEnabled
+        {
+            get => Model.HasAction("Continue");
+            set
+            {
+                if (_updating || value == ContinueEnabled)
+                {
+                    return;
+                }
+
+                BeforeEdit?.Invoke(false);
+                if (value)
+                {
+                    Model.GetOrCreateAction("Continue");
+                }
+                else
+                {
+                    Model.RemoveAction("Continue");
+                }
+
+                Model.MarkModified();
+                ReloadFromModel();
+                OnChanged();
+            }
+        }
+
+        internal void ApplyOtherConditionBoolean(OtherConditionItemViewModel item, string? value)
+        {
+            if (_updating || !Model.Conditions.Contains(item.Target))
+            {
+                return;
+            }
+
+            var normalized = value ?? string.Empty;
+            if (item.QuickValue == normalized)
+            {
+                return;
+            }
+
+            BeforeEdit?.Invoke(false);
+            if (normalized.Length == 0)
+            {
+                Model.RemoveConditionInstance(item.Target);
+            }
+            else
+            {
+                item.Target.Op = CompareOp.Implicit;
+                item.Target.Values.Clear();
+                item.Target.Values.Add(normalized);
+                Model.MarkModified();
+            }
+
+            ReloadFromModel();
+            OnChanged();
+        }
+
+        public void RemoveOtherConditionInstance(OtherConditionItemViewModel item)
+        {
+            if (item == null || !Model.Conditions.Contains(item.Target))
+            {
+                return;
+            }
+
+            BeforeEdit?.Invoke(false);
+            Model.RemoveConditionInstance(item.Target);
+            ReloadFromModel();
+            OnChanged();
+        }
+
+        public void RemoveOtherActionInstance(OtherActionItemViewModel item)
+        {
+            if (item == null || !Model.Actions.Contains(item.Target))
+            {
+                return;
+            }
+
+            BeforeEdit?.Invoke(false);
+            Model.RemoveActionInstance(item.Target);
+            ReloadFromModel();
+            OnChanged();
+        }
+
+        public bool TryUpdateOtherConditionInstance(OtherConditionItemViewModel item, string? text, out string message)
+        {
+            if (item == null || !Model.Conditions.Contains(item.Target))
+            {
+                message = "该条件已不存在，请刷新后再操作。";
+                return false;
+            }
+
+            if (!TryParseSingleInstruction(text, out var parsedRule, out message) || parsedRule == null
+                || parsedRule.Conditions.Count != 1 || parsedRule.Actions.Count != 0 || parsedRule.ExtraLines.Count != 0)
+            {
+                if (string.IsNullOrEmpty(message))
+                {
+                    message = "请输入恰好一条已收录的条件指令（例如 Sockets >= 5GGG），不能包含多条或未知关键字。";
+                }
+
+                return false;
+            }
+
+            var source = parsedRule.Conditions[0];
+            var replacement = new FilterCondition(source.Keyword, source.Op);
+            replacement.Values.AddRange(source.Values);
+            replacement.InlineComment = source.HasInlineComment ? source.InlineComment : item.Target.InlineComment;
+            replacement.HasInlineComment = source.HasInlineComment || item.Target.HasInlineComment;
+
+            BeforeEdit?.Invoke(false);
+            Model.ReplaceConditionInstance(item.Target, replacement);
+            ReloadFromModel();
+            OnChanged();
+            message = "已更新该条件行（位置与原行尾注释已保留）。";
+            return true;
+        }
+
+        public bool TryUpdateOtherActionInstance(OtherActionItemViewModel item, string? text, out string message)
+        {
+            if (item == null || !Model.Actions.Contains(item.Target))
+            {
+                message = "该动作已不存在，请刷新后再操作。";
+                return false;
+            }
+
+            if (!TryParseSingleInstruction(text, out var parsedRule, out message) || parsedRule == null
+                || parsedRule.Actions.Count != 1 || parsedRule.Conditions.Count != 0 || parsedRule.ExtraLines.Count != 0)
+            {
+                if (string.IsNullOrEmpty(message))
+                {
+                    message = "请输入恰好一条已收录的动作指令（例如 PlayAlertSoundPositional 6 80），不能包含多条或未知关键字。";
+                }
+
+                return false;
+            }
+
+            var source = parsedRule.Actions[0];
+            var replacement = new FilterAction(source.Keyword);
+            replacement.Args.AddRange(source.Args);
+            replacement.InlineComment = source.HasInlineComment ? source.InlineComment : item.Target.InlineComment;
+            replacement.HasInlineComment = source.HasInlineComment || item.Target.HasInlineComment;
+
+            BeforeEdit?.Invoke(false);
+            Model.ReplaceActionInstance(item.Target, replacement);
+            ReloadFromModel();
+            OnChanged();
+            message = "已更新该动作行（位置与原行尾注释已保留）。";
+            return true;
+        }
+
+        private static bool TryParseSingleInstruction(string? text, out FilterRule? parsedRule, out string message)
+        {
+            parsedRule = null;
+            var trimmed = (text ?? string.Empty).Trim();
+            if (trimmed.Length == 0 || trimmed.IndexOfAny(new[] { '\r', '\n' }) >= 0)
+            {
+                message = "每次只能输入一行指令；如需删除该行请直接点「移除」。";
+                return false;
+            }
+
+            var doc = FilterParser.Parse($"Show\n    {trimmed}\n", null);
+            parsedRule = doc.Rules.FirstOrDefault();
+            message = string.Empty;
+            return true;
         }
 
         public void RemoveExtraLine(int extraLinesIndex)
@@ -874,7 +1291,7 @@ namespace Poe2FilterEditor.ViewModels
         internal void SetShowChinese(bool show)
         {
             ShowChinese = show;
-            foreach (var chip in ItemChips.Concat(ClassChips))
+            foreach (var chip in BaseTypeGroups.SelectMany(g => g.Chips).Concat(ClassGroups.SelectMany(g => g.Chips)))
             {
                 chip.ShowChinese = show;
                 chip.RefreshDisplay();

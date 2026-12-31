@@ -14,7 +14,10 @@
         MinHeight="720"
         WindowStartupLocation="CenterScreen"
         UseLayoutRounding="True"
-        TextOptions.TextFormattingMode="Ideal">
+        TextOptions.TextFormattingMode="Ideal"
+        AllowDrop="True"
+        DragOver="OnWindowDragOver"
+        Drop="OnWindowDrop">
 
     <Window.Resources>
         <infra:BoolToVisibilityConverter x:Key="BoolToVis" />
@@ -139,7 +142,14 @@
                                VerticalAlignment="Center"
                                Visibility="Collapsed"
                                ToolTip="内置映射表中没有这个英文名，可在物品选择器里补录" />
-                    <Button Content="✕" Style="{StaticResource ChipCloseButton}" Click="OnRemoveItemChip" Tag="{Binding NameEn}" />
+                    <TextBlock Text="已移除"
+                               FontSize="9.5"
+                               Foreground="#B8ADA0"
+                               Margin="6,0,0,0"
+                               VerticalAlignment="Center"
+                               ToolTip="官方 Removed 清单中的旧基底"
+                               Visibility="{Binding IsRemoved, Converter={StaticResource BoolToVis}}" />
+                    <Button Content="✕" Style="{StaticResource ChipCloseButton}" Click="OnRemoveItemChip" Tag="{Binding}" ToolTip="只从当前比较符分组移除这一项" />
                 </StackPanel>
             </Border>
             <DataTemplate.Triggers>
@@ -163,7 +173,7 @@
                 <StackPanel Orientation="Horizontal">
                     <Ellipse Width="6" Height="6" Fill="{StaticResource InfoBrush}" VerticalAlignment="Center" Margin="0,1,6,0" />
                     <TextBlock Text="{Binding Display}" FontSize="12" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" />
-                    <Button Content="✕" Style="{StaticResource ChipCloseButton}" Click="OnRemoveClassChip" Tag="{Binding NameEn}" />
+                    <Button Content="✕" Style="{StaticResource ChipCloseButton}" Click="OnRemoveClassChip" Tag="{Binding}" ToolTip="只从当前比较符分组移除这一类别" />
                 </StackPanel>
             </Border>
         </DataTemplate>
@@ -306,6 +316,7 @@
                                  x:Name="RuleList"
                                  ItemsSource="{Binding Entries}"
                                  SelectedItem="{Binding SelectedEntry, Mode=TwoWay}"
+                                 SelectionMode="Extended"
                                  ItemTemplateSelector="{StaticResource PaneEntrySelector}"
                                  Margin="4,0,4,0"
                                  PreviewMouseLeftButtonDown="OnRuleListPreviewMouseLeftButtonDown"
@@ -314,7 +325,10 @@
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                             <ListBox.ContextMenu>
                                 <ContextMenu>
-                                    <MenuItem Header="上移一位" Command="{Binding MoveUpCommand}" />
+                                    <MenuItem Header="设为显示 Show（可多选批量）" Command="{Binding BatchShowCommand}" />
+                                    <MenuItem Header="设为隐藏 Hide（可多选批量）" Command="{Binding BatchHideCommand}" />
+                                    <Separator />
+                                    <MenuItem Header="上移一位（单选时可用）" Command="{Binding MoveUpCommand}" />
                                     <MenuItem Header="下移一位" Command="{Binding MoveDownCommand}" />
                                     <MenuItem Header="移到最前（最高优先级）" Command="{Binding MoveToTopCommand}" />
                                     <MenuItem Header="移到最后（最低优先级）" Command="{Binding MoveToBottomCommand}" />
@@ -336,29 +350,47 @@
                                 BorderThickness="0,1,0,0"
                                 Padding="8,7">
                             <StackPanel>
+                                <TextBlock Text="{Binding MultiSelectHint}" FontSize="10.5" Foreground="{StaticResource GoldLightBrush}"
+                                           TextWrapping="Wrap" Margin="2,0,2,4"
+                                           Visibility="{Binding IsMultiSelectActive, Converter={StaticResource BoolToVis}}" />
                                 <prim:UniformGrid Columns="4" Margin="0,0,0,5">
-                                    <Button Content="上移" Command="{Binding MoveUpCommand}" Style="{StaticResource CompactButton}" Margin="0,0,4,0" ToolTip="与上一条规则交换顺序" />
-                                    <Button Content="下移" Command="{Binding MoveDownCommand}" Style="{StaticResource CompactButton}" Margin="0,0,4,0" ToolTip="与下一条规则交换顺序" />
-                                    <Button Content="置顶" Command="{Binding MoveToTopCommand}" Style="{StaticResource CompactButton}" Margin="0,0,4,0" ToolTip="移到所有规则最前面（高优先级）" />
-                                    <Button Content="置底" Command="{Binding MoveToBottomCommand}" Style="{StaticResource CompactButton}" ToolTip="移到所有规则最后面" />
+                                    <Button Content="上移" Command="{Binding MoveUpCommand}" Style="{StaticResource CompactButton}" Margin="0,0,4,0" ToolTip="与上一条规则交换顺序（多选时不可用）" />
+                                    <Button Content="下移" Command="{Binding MoveDownCommand}" Style="{StaticResource CompactButton}" Margin="0,0,4,0" ToolTip="与下一条规则交换顺序（多选时不可用）" />
+                                    <Button Content="置顶" Command="{Binding MoveToTopCommand}" Style="{StaticResource CompactButton}" Margin="0,0,4,0" ToolTip="移到所有规则最前面（单选时可用）" />
+                                    <Button Content="置底" Command="{Binding MoveToBottomCommand}" Style="{StaticResource CompactButton}" ToolTip="移到所有规则最后面（单选时可用）" />
                                 </prim:UniformGrid>
-                                <prim:UniformGrid Columns="3" Margin="0,0,0,8">
-                                    <Button Content="复制" Command="{Binding DuplicateRuleCommand}" Style="{StaticResource CompactButton}" Margin="0,0,4,0" ToolTip="复制当前规则 Ctrl+D" />
-                                    <Button Content="{Binding ToggleDisableLabel}" Command="{Binding ToggleDisableCommand}" Style="{StaticResource CompactButton}" Margin="0,0,4,0" ToolTip="注释停用 / 恢复启用（不同于 Hide 隐藏）" />
-                                    <Button Content="删除" Command="{Binding DeleteRuleCommand}" Style="{StaticResource DangerButton}" Padding="4,4" MinHeight="28" FontSize="12" ToolTip="删除规则（Ctrl+Z 可撤销）" />
+                                <prim:UniformGrid Columns="5" Margin="0,0,0,7">
+                                    <Button Content="显示" Command="{Binding BatchShowCommand}" Style="{StaticResource CompactButton}" Padding="2,4" Margin="0,0,4,0" FontSize="11" ToolTip="设为显示 Show（支持多选批量，一次 Ctrl+Z 撤销）" />
+                                    <Button Content="隐藏" Command="{Binding BatchHideCommand}" Style="{StaticResource CompactButton}" Padding="2,4" Margin="0,0,4,0" FontSize="11" ToolTip="设为隐藏 Hide（支持多选批量，一次 Ctrl+Z 撤销）" />
+                                    <Button Content="{Binding ToggleDisableLabel}" Command="{Binding ToggleDisableCommand}" Style="{StaticResource CompactButton}" Padding="2,4" Margin="0,0,4,0" FontSize="11" ToolTip="注释停用 / 恢复启用（支持多选批量）" />
+                                    <Button Content="复制" Command="{Binding DuplicateRuleCommand}" Style="{StaticResource CompactButton}" Padding="2,4" Margin="0,0,4,0" FontSize="11" ToolTip="复制当前主选中规则 Ctrl+D（单选操作）" />
+                                    <Button Content="删除" Command="{Binding DeleteRuleCommand}" Style="{StaticResource DangerButton}" Padding="2,4" MinHeight="28" FontSize="11" ToolTip="删除选中规则（支持多选批量，Ctrl+Z 一次撤销）" />
                                 </prim:UniformGrid>
+                                <Grid Margin="0,0,0,5">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0" Content="一键同步到游戏"
+                                            Command="{Binding SyncToGameCommand}"
+                                            Style="{StaticResource PrimaryButton}"
+                                            Padding="9,5" MinHeight="30"
+                                            HorizontalAlignment="Stretch"
+                                            Margin="0,0,6,0"
+                                            ToolTip="把当前工作副本直接写入记住的游戏目录目标并同步音效，不切换当前工作文件路径（首次使用弹一次确认目标路径）" />
+                                    <Button Grid.Column="1" Content="导出…" Command="{Binding ExportGameCommand}" Style="{StaticResource BaseButton}" Padding="8,5" MinHeight="30" ToolTip="弹窗另选位置导出 .filter 并同步相对音效（会把当前工作路径切换到导出的文件）" />
+                                </Grid>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <Button Grid.Column="0" Content="导出到游戏目录…"
-                                            Command="{Binding ExportGameCommand}"
-                                            Style="{StaticResource PrimaryButton}"
-                                            Padding="10,5" MinHeight="30"
-                                            HorizontalAlignment="Stretch"
-                                            Margin="0,0,6,0"
-                                            ToolTip="导出 .filter 到 POE2 游戏目录，并给出游戏内加载/刷新生效步骤" />
+                                    <Button Grid.Column="0" Content="合并新版上游…"
+                                            Command="{Binding MergeUpstreamCommand}"
+                                            Style="{StaticResource BaseButton}"
+                                            Padding="8,4" MinHeight="28"
+                                            Margin="0,0,6,0" FontSize="11.5"
+                                            ToolTip="基于首次打开的原始基线，把你在旧版上的修改三方合并到刚下载的新版上游过滤器，逐条处理冲突且不覆盖上游原文件" />
                                     <Button Grid.Column="1" Content="打开目录" Command="{Binding OpenFilterFolderCommand}" Style="{StaticResource CompactButton}" ToolTip="在资源管理器中打开当前过滤器所在位置" />
                                 </Grid>
                             </StackPanel>
@@ -508,69 +540,180 @@
                                   <Grid DataContext="{Binding SelectedRule}">
                                     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="16,12,16,18">
                                         <StackPanel>
-                                            <TextBlock Text="稀有度" Style="{StaticResource SectionTitle}" />
-                                            <ComboBox ItemsSource="{Binding RarityChoices}"
-                                                      DisplayMemberPath="Text"
-                                                      SelectedValuePath="Value"
-                                                      SelectedValue="{Binding RarityValue}"
-                                                      Width="180"
-                                                      HorizontalAlignment="Left"
-                                                      Margin="0,0,0,16" />
-
-                                            <Grid Margin="0,0,0,8">
-                                                <TextBlock Text="物品类别" Style="{StaticResource SectionTitle}" Margin="0" />
-                                                <Button Content="＋ 添加 / 编辑类别"
-                                                        Click="OnAddClass"
-                                                        Style="{StaticResource LinkButton}"
-                                                        HorizontalAlignment="Right"
-                                                        Margin="0,-5,0,0" />
-                                            </Grid>
-                                            <ItemsControl ItemsSource="{Binding ClassChips}" ItemTemplate="{StaticResource ClassChipTemplate}" Margin="0,0,0,12">
-                                                <ItemsControl.ItemsPanel>
-                                                    <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
-                                                </ItemsControl.ItemsPanel>
+                                            <TextBlock Text="稀有度（多选标签，保留多值与比较符）" Style="{StaticResource SectionTitle}" />
+                                            <ItemsControl ItemsSource="{Binding RarityGroups}" Margin="0,0,0,12">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Border Style="{StaticResource Card}" Padding="10,8" Margin="0,0,0,8">
+                                                            <StackPanel>
+                                                                <Grid Margin="0,0,0,6">
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="108" />
+                                                                        <ColumnDefinition Width="*" />
+                                                                        <ColumnDefinition Width="Auto" />
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <ComboBox Grid.Column="0"
+                                                                              ItemsSource="{Binding OperatorChoices}"
+                                                                              DisplayMemberPath="Text"
+                                                                              SelectedValuePath="Value"
+                                                                              SelectedValue="{Binding Operator}"
+                                                                              MinHeight="26" FontSize="11.5"
+                                                                              ToolTip="稀有度比较符；默认写法支持多值（如 Rarity Normal Magic）" />
+                                                                    <TextBlock Grid.Column="1"
+                                                                               Text="{Binding SummaryText}"
+                                                                               FontSize="10.5"
+                                                                               FontFamily="{StaticResource MonoFont}"
+                                                                               Foreground="{StaticResource TextMutedBrush}"
+                                                                               VerticalAlignment="Center"
+                                                                               TextTrimming="CharacterEllipsis"
+                                                                               Margin="8,0,4,0"
+                                                                               ToolTip="{Binding SummaryText}" />
+                                                                    <Button Grid.Column="2"
+                                                                            Content="移除组"
+                                                                            Click="OnRemoveRarityGroup"
+                                                                            Tag="{Binding}"
+                                                                            Style="{StaticResource CompactButton}"
+                                                                            Padding="7,2" MinHeight="24" FontSize="10.5"
+                                                                            Visibility="{Binding CanRemove, Converter={StaticResource BoolToVis}}"
+                                                                            ToolTip="只移除这一比较符组的稀有度条件（Ctrl+Z 可撤销）" />
+                                                                </Grid>
+                                                                <ItemsControl ItemsSource="{Binding Options}">
+                                                                    <ItemsControl.ItemsPanel>
+                                                                        <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                                                                    </ItemsControl.ItemsPanel>
+                                                                    <ItemsControl.ItemTemplate>
+                                                                        <DataTemplate>
+                                                                            <CheckBox Content="{Binding Text}"
+                                                                                      IsChecked="{Binding IsChecked}"
+                                                                                      Margin="0,0,14,4"
+                                                                                      Foreground="{StaticResource TextBrush}"
+                                                                                      FontSize="12.5" />
+                                                                        </DataTemplate>
+                                                                    </ItemsControl.ItemTemplate>
+                                                                </ItemsControl>
+                                                                <TextBlock Text="{Binding Hint}" Style="{StaticResource FaintText}" FontSize="10.5" TextWrapping="Wrap" Margin="0,3,0,0" />
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
                                             </ItemsControl>
 
-                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,4">
-                                            <CheckBox Content="精确匹配（==）"
-                                                      IsChecked="{Binding BaseTypeExact}"
-                                                      IsEnabled="{Binding CanToggleBaseTypeExact}"
-                                                      FontSize="11.5"
-                                                          ToolTip="{Binding BaseTypeMatchHint}" />
-                                            </StackPanel>
-                                            <Grid Margin="0,0,0,6">
-                                                <TextBlock Text="物品名称（界面中文 / 文件英文）" Style="{StaticResource SectionTitle}" Margin="0" VerticalAlignment="Center" />
-                                            </Grid>
-                                            <ItemsControl ItemsSource="{Binding ItemChips}" ItemTemplate="{StaticResource ItemChipTemplate}" Margin="0,0,0,2">
-                                                <ItemsControl.ItemsPanel>
-                                                    <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
-                                                </ItemsControl.ItemsPanel>
+                                            <TextBlock Text="物品类别（按比较符分组，各组独立增删）" Style="{StaticResource SectionTitle}" />
+                                            <ItemsControl ItemsSource="{Binding ClassGroups}" Margin="0,0,0,10">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Border Style="{StaticResource Card}" Padding="10" Margin="0,0,0,8">
+                                                            <StackPanel>
+                                                                <Grid Margin="0,0,0,6">
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="104" />
+                                                                        <ColumnDefinition Width="*" />
+                                                                        <ColumnDefinition Width="Auto" />
+                                                                        <ColumnDefinition Width="Auto" />
+                                                                        <ColumnDefinition Width="Auto" />
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <ComboBox Grid.Column="0"
+                                                                              ItemsSource="{Binding OperatorChoices}"
+                                                                              DisplayMemberPath="Text"
+                                                                              SelectedValuePath="Value"
+                                                                              SelectedValue="{Binding Operator}"
+                                                                              MinHeight="25" FontSize="11"
+                                                                              ToolTip="本组类别比较符：默认支持部分名称，== 精确，!= 排除" />
+                                                                    <TextBlock Grid.Column="1"
+                                                                               Text="{Binding GroupTitle}"
+                                                                               FontSize="11"
+                                                                               Foreground="{StaticResource GoldLightBrush}"
+                                                                               VerticalAlignment="Center"
+                                                                               TextTrimming="CharacterEllipsis"
+                                                                               Margin="8,0,4,0" />
+                                                                    <Button Grid.Column="2" Content="＋ 类别" Click="OnAddClassToGroup" Tag="{Binding}"
+                                                                            Style="{StaticResource CompactButton}" Padding="7,2" MinHeight="24" FontSize="11" Margin="0,0,4,0"
+                                                                            ToolTip="向本组追加类别（不动其它比较符组）" />
+                                                                    <Button Grid.Column="3" Content="编辑本组" Click="OnEditClassesForGroup" Tag="{Binding}"
+                                                                            Style="{StaticResource CompactButton}" Padding="7,2" MinHeight="24" FontSize="11" Margin="0,0,4,0"
+                                                                            ToolTip="预勾选本组类别并整体替换本组" />
+                                                                    <Button Grid.Column="4" Content="移除本组" Click="OnRemoveChipGroup" Tag="{Binding}"
+                                                                            Style="{StaticResource CompactButton}" Padding="7,2" MinHeight="24" FontSize="11"
+                                                                            Visibility="{Binding CanRemove, Converter={StaticResource BoolToVis}}"
+                                                                            ToolTip="只移除本组类别条件（Ctrl+Z 可撤销）" />
+                                                                </Grid>
+                                                                <ItemsControl ItemsSource="{Binding Chips}" ItemTemplate="{StaticResource ClassChipTemplate}">
+                                                                    <ItemsControl.ItemsPanel>
+                                                                        <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                                                                    </ItemsControl.ItemsPanel>
+                                                                </ItemsControl>
+                                                                <TextBlock Text="{Binding RawPreview}" FontSize="10" FontFamily="{StaticResource MonoFont}"
+                                                                           Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis"
+                                                                           Margin="0,4,0,0" ToolTip="{Binding RawPreview}" />
+                                                                <TextBlock Text="{Binding GroupHint}" Style="{StaticResource FaintText}" FontSize="10.5" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+
+                                            <TextBlock Text="物品名称（界面中文 / 文件英文，按比较符分组）" Style="{StaticResource SectionTitle}" Margin="0,4,0,6" />
+                                            <ItemsControl ItemsSource="{Binding BaseTypeGroups}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Border Style="{StaticResource Card}" Padding="10" Margin="0,0,0,8">
+                                                            <StackPanel>
+                                                                <Grid Margin="0,0,0,6">
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="104" />
+                                                                        <ColumnDefinition Width="*" />
+                                                                        <ColumnDefinition Width="Auto" />
+                                                                        <ColumnDefinition Width="Auto" />
+                                                                        <ColumnDefinition Width="Auto" />
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <ComboBox Grid.Column="0"
+                                                                              ItemsSource="{Binding OperatorChoices}"
+                                                                              DisplayMemberPath="Text"
+                                                                              SelectedValuePath="Value"
+                                                                              SelectedValue="{Binding Operator}"
+                                                                              MinHeight="25" FontSize="11"
+                                                                              ToolTip="本组基底比较符：默认包含匹配，== 精确，!= 排除" />
+                                                                    <TextBlock Grid.Column="1"
+                                                                               Text="{Binding GroupTitle}"
+                                                                               FontSize="11"
+                                                                               Foreground="{StaticResource GoldLightBrush}"
+                                                                               VerticalAlignment="Center"
+                                                                               TextTrimming="CharacterEllipsis"
+                                                                               Margin="8,0,4,0" />
+                                                                    <Button Grid.Column="2" Content="＋ 物品" Click="OnAddItemToGroup" Tag="{Binding}"
+                                                                            Style="{StaticResource CompactButton}" Padding="7,2" MinHeight="24" FontSize="11" Margin="0,0,4,0"
+                                                                            ToolTip="向本组追加物品（不动其它比较符组）" />
+                                                                    <Button Grid.Column="3" Content="编辑本组" Click="OnEditItemsForGroup" Tag="{Binding}"
+                                                                            Style="{StaticResource CompactButton}" Padding="7,2" MinHeight="24" FontSize="11" Margin="0,0,4,0"
+                                                                            ToolTip="预勾选本组物品并整体替换本组" />
+                                                                    <Button Grid.Column="4" Content="移除本组" Click="OnRemoveChipGroup" Tag="{Binding}"
+                                                                            Style="{StaticResource CompactButton}" Padding="7,2" MinHeight="24" FontSize="11"
+                                                                            Visibility="{Binding CanRemove, Converter={StaticResource BoolToVis}}"
+                                                                            ToolTip="只移除本组物品条件（Ctrl+Z 可撤销）" />
+                                                                </Grid>
+                                                                <ItemsControl ItemsSource="{Binding Chips}" ItemTemplate="{StaticResource ItemChipTemplate}">
+                                                                    <ItemsControl.ItemsPanel>
+                                                                        <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                                                                    </ItemsControl.ItemsPanel>
+                                                                </ItemsControl>
+                                                                <TextBlock Text="{Binding RawPreview}" FontSize="10" FontFamily="{StaticResource MonoFont}"
+                                                                           Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis"
+                                                                           Margin="0,4,0,0" ToolTip="{Binding RawPreview}" />
+                                                                <TextBlock Text="{Binding GroupHint}" Style="{StaticResource FaintText}" FontSize="10.5" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
                                             </ItemsControl>
                                             <TextBlock Text="{Binding BaseTypeMatchHint}" Style="{StaticResource FaintText}" TextWrapping="Wrap" Margin="0,0,0,8" />
                                             <WrapPanel Margin="0,0,0,12">
-                                                <Button Content="＋ 从国服库添加物品"
-                                                        Click="OnAddItem"
-                                                        Style="{StaticResource BaseButton}"
-                                                        Padding="10,6" FontSize="12"
-                                                        MinHeight="30"
-                                                        Margin="0,0,6,6"
-                                                        ToolTip="在现有物品基础上追加勾选的新物品（已存在的自动跳过）"
-                                                        Foreground="{StaticResource GoldLightBrush}"
-                                                        BorderBrush="{StaticResource GoldDarkBrush}" />
-                                                <Button Content="编辑 / 清空物品组"
-                                                        Click="OnEditItems"
-                                                        Style="{StaticResource BaseButton}"
-                                                        Padding="10,6" FontSize="12"
-                                                        MinHeight="30"
-                                                        Margin="0,0,6,6"
-                                                        ToolTip="预勾选当前全部物品，可增删并整体替换（或点击任意物品标签）" />
                                                 <Button Content="＋ 添加传奇"
                                                         Click="OnAddUnique"
                                                         Style="{StaticResource BaseButton}"
                                                         Padding="10,6" FontSize="12"
                                                         MinHeight="30"
-                                                        Margin="0,0,0,6"
-                                                        ToolTip="按传奇中文名挑选，写入基底 + Rarity Unique"
+                                                        Margin="0,0,6,6"
+                                                        ToolTip="按传奇中文名挑选并写入基底 + Rarity Unique；若当前规则已有非纯传奇稀有度，会自动复制外观新建独立传奇规则"
                                                         Foreground="#C9B6F0"
                                                         BorderBrush="#4A3A66" />
                                             </WrapPanel>
@@ -661,11 +804,49 @@
                                             </ItemsControl>
 
                                             <StackPanel Visibility="{Binding HasOtherConditions, Converter={StaticResource BoolToVis}}" Margin="0,14,0,0">
-                                                <TextBlock Text="其他已收录条件（按原位置保留，可在下方添加或下方原始行中管理）" Style="{StaticResource SectionTitle}" />
-                                                <ItemsControl ItemsSource="{Binding OtherConditions}">
+                                                <TextBlock Text="其他已收录条件（布尔类可直接切换；其余可编辑单行或按实例移除）" Style="{StaticResource SectionTitle}" />
+                                                <ItemsControl ItemsSource="{Binding OtherConditionItems}" VirtualizingPanel.IsVirtualizing="False">
                                                     <ItemsControl.ItemTemplate>
                                                         <DataTemplate>
-                                                            <TextBlock Text="{Binding}" Style="{StaticResource MonoText}" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,4" TextWrapping="Wrap" />
+                                                            <Border Style="{StaticResource Card}" Padding="8" Margin="0,0,0,6">
+                                                                <StackPanel>
+                                                                    <Grid Margin="0,0,0,4">
+                                                                        <Grid.ColumnDefinitions>
+                                                                            <ColumnDefinition Width="*" />
+                                                                            <ColumnDefinition Width="Auto" />
+                                                                            <ColumnDefinition Width="Auto" />
+                                                                            <ColumnDefinition Width="Auto" />
+                                                                        </Grid.ColumnDefinitions>
+                                                                        <TextBlock Grid.Column="0" Text="{Binding ChineseName}" FontSize="11.5" FontWeight="SemiBold"
+                                                                                   Foreground="{StaticResource TextBrush}" VerticalAlignment="Center"
+                                                                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding Description}" />
+                                                                        <ComboBox Grid.Column="1" Width="126" ItemsSource="{Binding QuickChoices}"
+                                                                                  DisplayMemberPath="Text" SelectedValuePath="Value" SelectedValue="{Binding QuickValue}"
+                                                                                  Margin="0,0,6,0" FontSize="10.5" MinHeight="24"
+                                                                                  Visibility="{Binding IsQuickBoolean, Converter={StaticResource BoolToVis}}"
+                                                                                  ToolTip="直接修改这一条条件实例；选「不限」会移除这一行（Ctrl+Z 可撤销）" />
+                                                                        <Button Grid.Column="2" Content="编辑" Click="OnBeginEditOtherCondition" Tag="{Binding}"
+                                                                                Style="{StaticResource CompactButton}" Padding="7,2" MinHeight="24" FontSize="10.5" Margin="0,0,4,0"
+                                                                                Visibility="{Binding IsQuickBoolean, Converter={StaticResource BoolToVis}, ConverterParameter=invert}"
+                                                                                ToolTip="编辑这一行的指令文本（原位替换该实例并保留原行尾注释）" />
+                                                                        <Button Grid.Column="3" Content="移除" Click="OnRemoveOtherCondition" Tag="{Binding}"
+                                                                                Style="{StaticResource CompactButton}" Padding="7,2" MinHeight="24" FontSize="10.5"
+                                                                                ToolTip="只移除这一条条件实例，不影响同名其它行（Ctrl+Z 可撤销）" />
+                                                                    </Grid>
+                                                                    <TextBlock Text="{Binding RawText}" Style="{StaticResource MonoText}" FontSize="10.5"
+                                                                               Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" ToolTip="{Binding RawText}"
+                                                                               Visibility="{Binding IsEditing, Converter={StaticResource BoolToVis}, ConverterParameter=invert}" />
+                                                                    <StackPanel Visibility="{Binding IsEditing, Converter={StaticResource BoolToVis}}">
+                                                                        <TextBox Text="{Binding EditText, UpdateSourceTrigger=PropertyChanged}" FontSize="11" MinHeight="25" Margin="0,2,0,4"
+                                                                                 ToolTip="输入一行条件指令；不写 # 行尾注释时保留原注释" />
+                                                                        <WrapPanel>
+                                                                            <Button Content="确定" Click="OnConfirmOtherConditionEdit" Tag="{Binding}" Style="{StaticResource PrimaryButton}" Padding="9,3" MinHeight="24" FontSize="11" Margin="0,0,6,4" />
+                                                                            <Button Content="取消" Click="OnCancelOtherConditionEdit" Tag="{Binding}" Style="{StaticResource CompactButton}" Padding="9,3" MinHeight="24" FontSize="11" Margin="0,0,0,4" />
+                                                                        </WrapPanel>
+                                                                        <TextBlock Text="{Binding EditStatus}" FontSize="10.5" Foreground="{StaticResource WarnLightBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                                                    </StackPanel>
+                                                                </StackPanel>
+                                                            </Border>
                                                         </DataTemplate>
                                                     </ItemsControl.ItemTemplate>
                                                 </ItemsControl>
@@ -691,12 +872,49 @@
                                                 </ItemsControl>
                                             </StackPanel>
 
-                                            <StackPanel Visibility="{Binding HasOtherActions, Converter={StaticResource BoolToVis}}" Margin="0,12,0,0">
-                                                <TextBlock Text="其他生效中的动作（界面无专用开关，原样执行）" Style="{StaticResource SectionTitle}" />
-                                                <ItemsControl ItemsSource="{Binding OtherActions}">
+                                            <StackPanel Margin="0,12,0,0">
+                                                <TextBlock Text="其他动作与继续匹配（支持按实例编辑参数或移除）" Style="{StaticResource SectionTitle}" />
+                                                <CheckBox Content="Continue（命中后继续匹配后续规则，用于叠加颜色/音效）"
+                                                          IsChecked="{Binding ContinueEnabled}"
+                                                          Foreground="{StaticResource TextBrush}" FontSize="11.5"
+                                                          Margin="0,0,0,8"
+                                                          ToolTip="开关对应规则中的 Continue 动作；取消勾选会移除该规则的 Continue（Ctrl+Z 可撤销）" />
+                                                <TextBlock Text="当前除 Continue 外无其它自定义动作。" Style="{StaticResource FaintText}" FontSize="11"
+                                                           Visibility="{Binding HasOtherActionItems, Converter={StaticResource BoolToVis}, ConverterParameter=invert}" />
+                                                <ItemsControl ItemsSource="{Binding OtherActionItems}" VirtualizingPanel.IsVirtualizing="False">
                                                     <ItemsControl.ItemTemplate>
                                                         <DataTemplate>
-                                                            <TextBlock Text="{Binding}" FontSize="11.5" Foreground="#D8B07A" Margin="0,0,0,5" TextWrapping="Wrap" />
+                                                            <Border Style="{StaticResource Card}" Padding="8" Margin="0,0,0,6">
+                                                                <StackPanel>
+                                                                    <Grid Margin="0,0,0,4">
+                                                                        <Grid.ColumnDefinitions>
+                                                                            <ColumnDefinition Width="*" />
+                                                                            <ColumnDefinition Width="Auto" />
+                                                                            <ColumnDefinition Width="Auto" />
+                                                                        </Grid.ColumnDefinitions>
+                                                                        <TextBlock Grid.Column="0" Text="{Binding ChineseName}" FontSize="11.5" FontWeight="SemiBold"
+                                                                                   Foreground="#D8B07A" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Hint}" />
+                                                                        <Button Grid.Column="1" Content="编辑" Click="OnBeginEditOtherAction" Tag="{Binding}"
+                                                                                Style="{StaticResource CompactButton}" Padding="7,2" MinHeight="24" FontSize="10.5" Margin="0,0,4,0"
+                                                                                ToolTip="编辑这一条动作的参数文本（如位置音效 ID、掉落音联动参数）" />
+                                                                        <Button Grid.Column="2" Content="移除" Click="OnRemoveOtherAction" Tag="{Binding}"
+                                                                                Style="{StaticResource CompactButton}" Padding="7,2" MinHeight="24" FontSize="10.5"
+                                                                                ToolTip="只移除这一条动作实例（同名其它行不受影响，Ctrl+Z 可撤销）" />
+                                                                    </Grid>
+                                                                    <TextBlock Text="{Binding RawText}" Style="{StaticResource MonoText}" FontSize="10.5"
+                                                                               Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" ToolTip="{Binding Hint}"
+                                                                               Visibility="{Binding IsEditing, Converter={StaticResource BoolToVis}, ConverterParameter=invert}" />
+                                                                    <StackPanel Visibility="{Binding IsEditing, Converter={StaticResource BoolToVis}}">
+                                                                        <TextBox Text="{Binding EditText, UpdateSourceTrigger=PropertyChanged}" FontSize="11" MinHeight="25" Margin="0,2,0,4"
+                                                                                 ToolTip="输入一行动作指令；不写 # 行尾注释时保留原注释" />
+                                                                        <WrapPanel>
+                                                                            <Button Content="确定" Click="OnConfirmOtherActionEdit" Tag="{Binding}" Style="{StaticResource PrimaryButton}" Padding="9,3" MinHeight="24" FontSize="11" Margin="0,0,6,4" />
+                                                                            <Button Content="取消" Click="OnCancelOtherActionEdit" Tag="{Binding}" Style="{StaticResource CompactButton}" Padding="9,3" MinHeight="24" FontSize="11" Margin="0,0,0,4" />
+                                                                        </WrapPanel>
+                                                                        <TextBlock Text="{Binding EditStatus}" FontSize="10.5" Foreground="{StaticResource WarnLightBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                                                    </StackPanel>
+                                                                </StackPanel>
+                                                            </Border>
                                                         </DataTemplate>
                                                     </ItemsControl.ItemTemplate>
                                                 </ItemsControl>
@@ -832,7 +1050,7 @@
                                                         </Grid.ColumnDefinitions>
                                                         <TextBlock Grid.Column="0" Text="小地图图标" Style="{StaticResource FieldLabel}" />
                                                         <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                                            <ComboBox Width="78" ItemsSource="{Binding IconSizeChoices}" DisplayMemberPath="Text" SelectedValuePath="Value" SelectedValue="{Binding MinimapSize}" Margin="0,0,5,0" ToolTip="大小（选择后启用颜色/形状）" />
+                                                            <ComboBox Width="94" ItemsSource="{Binding IconSizeChoices}" DisplayMemberPath="Text" SelectedValuePath="Value" SelectedValue="{Binding MinimapSize}" Margin="0,0,5,0" ToolTip="大小 0-2（选择后启用颜色/形状），或官方关闭值 -1" />
                                                             <ComboBox Width="72" ItemsSource="{Binding IconColorChoices}" SelectedValuePath="Value" SelectedValue="{Binding MinimapColorValue}" Margin="0,0,5,0" ToolTip="颜色" IsEnabled="{Binding CanEditMinimap}">
                                                                 <ComboBox.ItemTemplate>
                                                                     <DataTemplate>
@@ -979,7 +1197,7 @@
                                                     </Grid>
                                                     <WrapPanel Margin="0,10,0,0">
                                                         <Button Content="移除全部提示音（含内置）" Click="OnRemoveAllSounds" Style="{StaticResource DangerButton}" Padding="10,5" MinHeight="28"
-                                                                ToolTip="同时清除自定义音效和内置提示音（PlayAlertSound），避免只删一半导致游戏内仍然响" />
+                                                                ToolTip="同时清除自定义音效和全部内置提示音（含位置音效 PlayAlertSoundPositional），避免只删一半导致游戏内仍然响" />
                                                     </WrapPanel>
                                                 </StackPanel>
                                             </Border>
@@ -1036,6 +1254,7 @@
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Grid.Column="0" Text="校验问题" Style="{StaticResource SectionTitle}" Margin="0,0,10,0" VerticalAlignment="Center" />
                                     <ComboBox Grid.Column="1"
@@ -1043,7 +1262,15 @@
                                               ItemsSource="{Binding IssueFilterOptions}"
                                               SelectedIndex="{Binding IssueFilterIndex}" />
                                     <TextBlock Grid.Column="2" Text="{Binding IssueSummaryText}" Style="{StaticResource FaintText}" Margin="10,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                    <Button Grid.Column="3" Content="✕" Style="{StaticResource ChipCloseButton}" Click="OnCloseIssues" ToolTip="关闭问题面板" />
+                                    <Button Grid.Column="3"
+                                            Content="一键替换全部旧名"
+                                            Command="{Binding RenameAllFixesCommand}"
+                                            Style="{StaticResource PrimaryButton}"
+                                            Padding="9,3" MinHeight="24" FontSize="11"
+                                            Margin="6,0,6,0"
+                                            ToolTip="把所有可修复的官方改名项（BaseType 旧名）替换为新名，保留算符与注释，一次 Ctrl+Z 撤销"
+                                            Visibility="{Binding HasRenameQuickFixes, Converter={StaticResource BoolToVis}}" />
+                                    <Button Grid.Column="4" Content="✕" Style="{StaticResource ChipCloseButton}" Click="OnCloseIssues" ToolTip="关闭问题面板" />
                                 </Grid>
                                 <ListBox x:Name="IssuesList"
                                          Grid.Row="1"
@@ -1057,10 +1284,20 @@
                                                     <ColumnDefinition Width="40" />
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
                                                 <TextBlock Grid.Column="0" Text="{Binding SeverityText}" Foreground="{Binding SeverityColor}" FontSize="11" />
                                                 <TextBlock Grid.Column="1" Text="{Binding Message}" FontSize="11.5" TextWrapping="Wrap" Foreground="{StaticResource TextBrush}" />
-                                                <TextBlock Grid.Column="2" Text="{Binding LineNumber, StringFormat='第 {0} 行'}" Style="{StaticResource FaintText}" VerticalAlignment="Top" Margin="8,1,0,0" />
+                                                <Button Grid.Column="2"
+                                                        Content="替换"
+                                                        Click="OnApplyIssueFix"
+                                                        Tag="{Binding}"
+                                                        Style="{StaticResource PrimaryButton}"
+                                                        Padding="8,2" MinHeight="24" FontSize="10.5"
+                                                        Margin="8,0,4,0" VerticalAlignment="Top"
+                                                        ToolTip="只把该规则中的这个旧名替换为官方新名（保留比较符、位置与注释，Ctrl+Z 可撤销）"
+                                                        Visibility="{Binding HasQuickFix, Converter={StaticResource BoolToVis}}" />
+                                                <TextBlock Grid.Column="3" Text="{Binding LineNumber, StringFormat='第 {0} 行'}" Style="{StaticResource FaintText}" VerticalAlignment="Top" Margin="8,1,0,0" />
                                             </Grid>
                                         </DataTemplate>
                                     </ListBox.ItemTemplate>

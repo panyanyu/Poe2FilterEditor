@@ -276,15 +276,16 @@ namespace Poe2FilterEditor.Tests
         }
 
         [Fact]
-        public void 旧类别Currency给出拆分提示且未收录基底提示去重()
+        public void Currency保留特殊类别不误报废弃而Shields仍提示拆分且未收录基底去重()
         {
             var database = CreateDatabase();
-            const string text = "Show\n    Class \"Currency\"\n\nShow\n    BaseType == \"Totally Unknown Orb XYZ\"\n\nShow\n    BaseType == \"Totally Unknown Orb XYZ\"\n";
+            const string text = "Show\n    Class \"Currency\"\n\nShow\n    Class \"Shields\"\n\nShow\n    BaseType == \"Totally Unknown Orb XYZ\"\n\nShow\n    BaseType == \"Totally Unknown Orb XYZ\"\n";
             var document = FilterParser.Parse(text, null);
 
             var issues = ValidationService.Validate(document, database, null);
 
-            Assert.Contains(issues, i => i.Severity == IssueSeverity.Warning && i.Message.Contains("Currency") && i.Message.Contains("Stackable Currency"));
+            Assert.DoesNotContain(issues, i => i.Message.Contains("类别「Currency」"));
+            Assert.Contains(issues, i => i.Severity == IssueSeverity.Warning && i.Message.Contains("Shields") && i.Message.Contains("已废弃"));
             Assert.Single(issues.Where(i => i.Message.Contains("Totally Unknown Orb XYZ")));
         }
 

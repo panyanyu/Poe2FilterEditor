@@ -16,6 +16,12 @@ namespace Poe2FilterEditor.Services
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         }
 
+        public static string ComputeSha256Hex(string path)
+        {
+            var bytes = File.ReadAllBytes(path);
+            return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+        }
+
         public static FilterDocument Load(string path)
         {
             var bytes = File.ReadAllBytes(path);

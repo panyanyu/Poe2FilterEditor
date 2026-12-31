@@ -124,6 +124,14 @@
                                                 <TextBlock Text="{Binding Sub}" Style="{StaticResource FaintText}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
                                             </StackPanel>
                                             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Border Background="#3A3530"
+                                                        CornerRadius="3"
+                                                        Padding="5,1"
+                                                        Margin="0,0,6,0"
+                                                        ToolTip="官方 1.0 Removed Items 清单中的基底，仅用于查看/兼容旧过滤器"
+                                                        Visibility="{Binding IsRemoved, Converter={StaticResource BoolToVis}}">
+                                                    <TextBlock Text="已移除" FontSize="9" Foreground="#B8ADA0" FontWeight="SemiBold" />
+                                                </Border>
                                                 <Border Background="#3A2C55"
                                                         CornerRadius="3"
                                                         Padding="5,1"
@@ -170,6 +178,11 @@
                                       ToolTip="所属类别" />
                             <Button Content="补录" Command="{Binding AddCustomCommand}" Style="{StaticResource CompactButton}" Margin="6,0,0,0" Padding="12,5" />
                         </StackPanel>
+                        <CheckBox Content="显示已移除 / 旧版基底（官方 Removed 清单，默认隐藏）"
+                                  IsChecked="{Binding ShowRemovedItems}"
+                                  Visibility="{Binding ShowRemovedFilter, Converter={StaticResource BoolToVis}}"
+                                  Foreground="{StaticResource TextMutedBrush}" FontSize="11"
+                                  Margin="0,0,0,4" />
                         <TextBlock Text="{Binding SelectedNamesPreview}"
                                    Style="{StaticResource FaintText}"
                                    TextTrimming="CharacterEllipsis"

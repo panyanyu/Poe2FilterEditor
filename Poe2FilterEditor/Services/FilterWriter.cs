@@ -132,8 +132,14 @@ namespace Poe2FilterEditor.Services
 
         public static string FormatCondition(FilterCondition condition, bool normalizeOperators)
         {
-            var definition = condition.Definition;
-            var forceQuote = definition != null && definition.Kind == ConditionValueKind.Text;
+            // Class / BaseType 保持字符串加引号的规范写法；词缀文本（HasExplicitMod 等）首参数可能是词缀数量，
+            // 数字不加引号；Sockets / SocketGroup 支持 5GGG 这类数字+颜色组合，不加引号，纯字母或带连字符组合加引号。
+            var forceQuote = condition.Keyword.Equals("Class", StringComparison.OrdinalIgnoreCase)
+                || condition.Keyword.Equals("BaseType", StringComparison.OrdinalIgnoreCase);
+            var isCountedMod = condition.Keyword.Equals("HasExplicitMod", StringComparison.OrdinalIgnoreCase)
+                || condition.Keyword.Equals("HasEnchantment", StringComparison.OrdinalIgnoreCase);
+            var isSocketLike = condition.Keyword.Equals("Sockets", StringComparison.OrdinalIgnoreCase)
+                || condition.Keyword.Equals("SocketGroup", StringComparison.OrdinalIgnoreCase);
 
             // == / >= 与隐式匹配（子串 / 等于）语义不同，任何情况下都不能删除比较符。
             // normalizeOperators 参数仅为兼容旧调用签名保留。
@@ -145,7 +151,9 @@ namespace Poe2FilterEditor.Services
 
             foreach (var value in condition.Values)
             {
-                var quote = forceQuote || (definition == null && FilterLexer.NeedsQuotes(value));
+                var quote = forceQuote
+                    || (isCountedMod && !int.TryParse(value, out _))
+                    || (isSocketLike && value.Length > 0 && (value.Contains('-') || value.All(char.IsLetter)));
                 parts.Add(FilterLexer.FormatValue(value, quote));
             }
 

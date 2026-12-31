@@ -88,6 +88,86 @@ namespace Poe2FilterEditor.Models
             MarkModified();
         }
 
+        /// <summary>只移除指定的这一条条件实例（保留同关键字的其它行与比较符），并同步清理 BodyEntries 中的引用位置。</summary>
+        public void RemoveConditionInstance(FilterCondition condition)
+        {
+            if (!Conditions.Remove(condition))
+            {
+                return;
+            }
+
+            var entry = BodyEntries.FirstOrDefault(e =>
+                e.Kind == FilterBodyEntryKind.Condition && ReferenceEquals(e.Condition, condition));
+            if (entry != null)
+            {
+                BodyEntries.Remove(entry);
+            }
+
+            MarkModified();
+        }
+
+        /// <summary>在条件原位置用新实例替换旧实例（保留 BodyEntries 相对顺序与周围注释），返回是否找到并替换。</summary>
+        public bool ReplaceConditionInstance(FilterCondition oldCondition, FilterCondition newCondition)
+        {
+            var index = Conditions.FindIndex(c => ReferenceEquals(c, oldCondition));
+            if (index < 0)
+            {
+                return false;
+            }
+
+            Conditions[index] = newCondition;
+            var bodyIndex = BodyEntries.FindIndex(e =>
+                e.Kind == FilterBodyEntryKind.Condition && ReferenceEquals(e.Condition, oldCondition));
+            if (bodyIndex >= 0)
+            {
+                BodyEntries[bodyIndex] = FilterBodyEntry.ForCondition(newCondition);
+            }
+
+            MarkModified();
+            return true;
+        }
+
+        /// <summary>只移除指定的这一条动作实例（同名多条动作保留其它行），并同步清理 BodyEntries。</summary>
+        public void RemoveActionInstance(FilterAction action)
+        {
+            var index = Actions.FindIndex(a => ReferenceEquals(a, action));
+            if (index < 0)
+            {
+                return;
+            }
+
+            Actions.RemoveAt(index);
+            var entry = BodyEntries.FirstOrDefault(e =>
+                e.Kind == FilterBodyEntryKind.Action && ReferenceEquals(e.Action, action));
+            if (entry != null)
+            {
+                BodyEntries.Remove(entry);
+            }
+
+            MarkModified();
+        }
+
+        /// <summary>在动作原位置用新实例替换旧实例（保留 BodyEntries 相对顺序），返回是否找到并替换。</summary>
+        public bool ReplaceActionInstance(FilterAction oldAction, FilterAction newAction)
+        {
+            var index = Actions.FindIndex(a => ReferenceEquals(a, oldAction));
+            if (index < 0)
+            {
+                return false;
+            }
+
+            Actions[index] = newAction;
+            var bodyIndex = BodyEntries.FindIndex(e =>
+                e.Kind == FilterBodyEntryKind.Action && ReferenceEquals(e.Action, oldAction));
+            if (bodyIndex >= 0)
+            {
+                BodyEntries[bodyIndex] = FilterBodyEntry.ForAction(newAction);
+            }
+
+            MarkModified();
+            return true;
+        }
+
         /// <summary>设置单值条件；value 为 null/空则移除该条件。</summary>
         public void SetConditionValue(string keyword, string? value)
         {
